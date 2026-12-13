@@ -215,3 +215,69 @@ def test_isolated_child_registration_uses_uninterruptible_cleanup(monkeypatch, t
     supervisor.terminate.assert_called_once()
     supervisor.kill.assert_called_once()
     assert supervisor.wait.call_count == 2
+
+
+def test_filter_reader_uses_one_session_and_reads_every_request(monkeypatch):
+    import json
+
+    from scripts import host_network as network
+
+    monkeypatch.setattr(network, "nft", lambda: ["wsl.exe", "--exec", "/usr/sbin/nft"])
+    # Máquina sin WSL. Se simula sólo el proceso hijo y se ejercitan las tuberías reales.
+    popen = network.subprocess.Popen
+    launched = []
+
+    def launch(args, **kwargs):
+        launched.append(args)
+        assert args[-1] == TABLE
+        data = {
+            "nftables": [
+                {"chain": {"hook": "input", "prio": -20, "policy": "accept"}},
+                *[{"rule": {"expr": [{"accept": None}]}} for _ in range(3)],
+                {"rule": {"expr": [{"counter": {"bytes": 4}}, {"drop": None}]}},
+            ]
+        }
+        bash = network._READER.replace(
+            '/usr/sbin/nft -j list table inet "$1"', "printf '%s' '" + json.dumps(data) + "'"
+        )
+        return popen(["bash", "-p", "-c", bash], **kwargs)
+
+    monkeypatch.setattr(network.subprocess, "Popen", launch)
+    with network.monitor(TABLE) as read:
+        one = read()
+        assert one[-1]["expr"][0]["counter"] is None
+        assert read() == one
+    assert len(launched) == 1
+
+
+def test_filter_reader_fails_closed():
+    import subprocess
+    import sys
+
+    from scripts.host_network import monitor, read_rules
+
+    with pytest.raises(ValueError), monitor("otra_tabla"):
+        pytest.fail()
+    for snippet, error in (("pass", RuntimeError), ("import time;time.sleep(1)", TimeoutError)):
+        with subprocess.Popen(
+            [sys.executable, "-c", "input();" + snippet],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as child:
+            try:
+                with pytest.raises(error):
+                    read_rules(child, timeout=0.25)
+            finally:
+                child.kill()
+
+
+def test_native_filter_reads_fresh_snapshot(monkeypatch):
+    from scripts import host_network as network
+
+    monkeypatch.setattr(network, "nft", lambda: ["/usr/sbin/nft"])
+    with (
+        patch("scripts.host_network.snapshot", side_effect=[1, 2]) as lookup,
+        network.monitor(TABLE) as read,
+    ):
+        assert (read(), read()) == (1, 2)
+        lookup.assert_called_with(TABLE)

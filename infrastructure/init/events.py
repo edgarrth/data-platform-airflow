@@ -147,6 +147,11 @@ def replica(client):
 def configure(client, credentials):
     replica(client)
     db = client[DB]
+    grants = {}
+
+    def normalize(rules):
+        return {(tuple(sorted(p["resource"].items())), tuple(sorted(p["actions"]))) for p in rules}
+
     extra = ("fraud_investigations",)
     for name in COLLECTIONS + extra:
         options = {"changeStreamPreAndPostImages": {"enabled": True}}
@@ -191,12 +196,6 @@ def configure(client, credentials):
         else:
             actual = db.command("rolesInfo", name, showPrivileges=True)["roles"][0]
 
-            def normalize(rules):
-                return {
-                    (tuple(sorted(p["resource"].items())), tuple(sorted(p["actions"])))
-                    for p in rules
-                }
-
             if not actual["roles"] and (
                 (role == "cdc" and normalize(actual["privileges"]) == normalize(legacy))
                 or (
@@ -211,3 +210,26 @@ def configure(client, credentials):
             db.command("createUser", name, pwd=credentials[role], roles=[name])
         elif users[0]["roles"] != [{"role": name, "db": DB}]:
             raise ValueError("Roles de usuario de Mongo divergentes")
+        effective = db.command("rolesInfo", name, showPrivileges=True)["roles"][0]
+        account = db.command("usersInfo", name)["users"][0]
+        if (
+            account["roles"] != [{"role": name, "db": DB}]
+            or effective["roles"]
+            or normalize(effective["privileges"]) != normalize(privileges)
+        ):
+            raise ValueError("Asignación de MongoDB sin confirmar")
+        grants[name] = {
+            p["resource"]["collection"] or "*": sorted(p["actions"])
+            for p in effective["privileges"]
+        }
+    images = {
+        key: db[key].options().get("changeStreamPreAndPostImages", {}).get("enabled")
+        for key in COLLECTIONS
+    }
+    if not all(value is True for value in images.values()):
+        raise ValueError("Faltan imágenes previas o posteriores de MongoDB")
+    return dict(
+        roles=grants,
+        images=images,
+        empty={k: db[k].find_one({}, {"_id": 1}) is None for k in COLLECTIONS},
+    )

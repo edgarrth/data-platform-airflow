@@ -237,7 +237,7 @@ test-activation:
 DEMO = $(PLATFORM_PYTHON) -m scripts.demo --timeout 2700
 .PHONY: demo-ingestion demo-medallion demo-ml demo-streaming test-streaming test-ingestion test-observability
 demo-ingestion: demo
-	$(DEMO) kafka_event_dispatch cdc_ingestion_reconciliation
+	$(DEMO) --wait-for-windows kafka_event_dispatch cdc_ingestion_reconciliation
 
 demo-medallion: status
 	$(DEMO) reference_data_processing

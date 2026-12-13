@@ -8,6 +8,7 @@ import subprocess
 from decimal import Decimal
 from uuid import UUID
 
+from scripts import semantic_failure, settlement_checks
 from scripts.evidence import ROOT
 from scripts.financial_checks import DIRECT, GRAINS, compare
 from scripts.host_network import inspect_services
@@ -50,14 +51,20 @@ def probe(mode, project, script):
     return json.loads(subprocess.check_output(args, env=env, input=script, text=True, timeout=300))
 
 
-def run(mode, project, platform, invoke, evidence):
+def run(mode, project, platform, invoke, evidence, dc):
     stage = "ingestion"
     result = dict(project=project, mode=mode, status="FAILED", completed=[])
     try:
         for dags in STAGES:
             stage = "+".join(dags)
             print(project, stage, flush=True)
-            invoke([platform, "-u", "-m", "scripts.demo", "--timeout", "1800", *dags], 2100)
+            events = dags == STAGES[0]
+            opts = ["--wait-for-windows"] if events else []
+            timeout = 2700 if events else 1800
+            invoke(
+                [platform, "-u", "-m", "scripts.demo", "--timeout", str(timeout), *opts, *dags],
+                timeout + 300,
+            )
             result["completed"].extend(dags)
         stage = "financial_checks"
         checks = json.loads(
@@ -79,6 +86,28 @@ def run(mode, project, platform, invoke, evidence):
                 ):
                     print(line[:160], flush=True)
     (evidence / "financial.json").write_text(json.dumps(result, indent=2) + "\n")
+
+    if result["status"] == "PASS":
+        checks = result["checks"]
+        audit(
+            evidence / "semantic-access.json",
+            semantic_failure.check,
+            project,
+            dc,
+            invoke,
+            platform,
+            mode,
+            checks,
+        )
+        audit(evidence / "settlements.json", settlement_checks.audit, dc, invoke, checks["gold"])
+
+
+def audit(path, check, *args):
+    try:
+        details = check(*args)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        details = {"error": type(exc).__name__}
+    path.write_text(json.dumps(details, indent=2) + "\n")
 
 
 def validate_report(summary, mode, project, demos):

@@ -10,6 +10,7 @@ from time import monotonic
 from uuid import uuid4
 from xml.etree import ElementTree
 
+from scripts import initial_windows, mongo_checks, reporting_checks, settlement_checks
 from scripts.acceptance import load_matrix
 from scripts.evidence import ROOT
 from scripts.financial_trial import CASES, validate_report
@@ -89,6 +90,35 @@ def evaluate(folder, candidate, block=None):
     return report(folder / "results", rows)
 
 
+def missing_evidence_test(folder, mode, candidate):
+    """AT-63. Retirar una prueba en una copia privada sin tocar el resultado real."""
+    case = "AT-54"
+    if verify(folder, case, mode, candidate)[0] != "PASS":
+        return {"status": "BLOCKED", "case": case}
+    with TemporaryDirectory(prefix="edep-missing-") as tmp:
+        copied = Path(tmp) / mode
+        copied.mkdir()
+        original = folder / mode
+        index = case + ".json"
+        shutil.copyfile(original / index, copied / index)
+        proofs = json.loads((copied / index).read_text())["evidence"]
+        for name in proofs:
+            target = copied / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(original / name, target)
+        if verify(copied.parent, case, mode, candidate)[0] != "PASS":
+            return {"status": "FAILED", "case": case}
+        name = next(iter(proofs))
+        (copied / name).unlink()
+        detected, reason = verify(copied.parent, case, mode, candidate)
+        return {
+            "status": "PASS" if detected == "FAILED" else "FAILED",
+            "case": case,
+            "removed": name,
+            "reason": reason,
+        }
+
+
 def close_controller(folder, candidate):
     matrix = load_matrix()
     complete = True
@@ -99,10 +129,20 @@ def close_controller(folder, candidate):
             if s["id"] not in ("AT-01", "AT-63")
         }
         runtime = folder / mode / "runtime/startup.json"
-        if not runtime.is_file() or not all(v == "PASS" for v in child.values()):
+        missing = missing_evidence_test(folder, mode, candidate)
+        if (
+            missing["status"] != "PASS"
+            or not runtime.is_file()
+            or not all(v == "PASS" for v in child.values())
+        ):
             complete = False
         proof = folder / mode / "controller.json"
-        proof.write_text(json.dumps(dict(mode=mode, candidate=candidate, children=child), indent=2))
+        proof.write_text(
+            json.dumps(
+                dict(mode=mode, candidate=candidate, children=child, missing_evidence=missing),
+                indent=2,
+            )
+        )
     if complete:
         for mode in MODES:
             dest = folder / mode
@@ -117,6 +157,85 @@ def close_controller(folder, candidate):
     else:
         for mode in MODES:
             receipt(folder, mode, "AT-63", candidate, [folder / mode / "controller.json"], "FAILED")
+
+
+def runtime_receipts(run, folder, mode, candidate):
+    result = json.loads((run / "startup.json").read_text())
+    if result["candidate"] != candidate or result["status"] != "PASS":
+        raise ValueError("Ensayo ajeno al candidato")
+    dest = folder / mode / "runtime"
+    shutil.copytree(run, dest)
+    proofs = [dest / "startup.json", dest / "ready.json"]
+    for name in ("startup", "provisioning"):
+        (proof,) = (dest / "checks/G0").glob("*/" + name + ".json")
+        proofs.append(proof)
+    receipt(folder, mode, "AT-89", candidate, proofs)
+    baseline = dest / "reporting.json"
+    for case, passed in reporting_checks.evaluate(json.loads(baseline.read_text())).items():
+        receipt(
+            folder,
+            mode,
+            case,
+            candidate,
+            [*proofs, baseline],
+            "PASS" if passed else "FAILED",
+        )
+    mongo = dest / "mongo.json"
+    bronze = dest / "bronze.json"
+    audit = json.loads(mongo.read_text())
+    seed = json.loads((dest / "ready.json").read_text())["seed"]
+    valid = "error" not in audit and mongo_checks.covered(
+        audit, seed, json.loads(bronze.read_text())
+    )
+    receipt(
+        folder, mode, "AT-179", candidate, [*proofs, mongo, bronze], "PASS" if valid else "FAILED"
+    )
+    financial_receipts(folder, mode, candidate, dest, proofs, result["project"])
+
+
+def financial_receipts(folder, mode, candidate, dest, proofs, project):
+    financial = dest / "financial.json"
+    summary = json.loads(financial.read_text())
+    demos = sorted((dest / "checks/G0").glob("*/airflow-demo.json"))
+    status = validate_report(summary, mode, project, demos)
+    if status == "PASS":
+        (windows,) = (dest / "checks/G0").glob("*/initial-windows.json")
+        coverage = json.loads(windows.read_text())
+        seed = json.loads((dest / "ready.json").read_text())["seed"]
+        if coverage["status"] != "PASS" or initial_windows.pending(coverage["windows"], seed):
+            raise ValueError("Faltan ventanas iniciales")
+        demos.append(windows)
+        restored = dest / "semantic-access.json"
+        access = json.loads(restored.read_text())
+        valid = (
+            access.get("views") == summary["checks"]["views"]
+            and access.get("denial") == {"role": "semantic_reader", "denied": "42501"}
+            and access.get("before") == access.get("after")
+            and access.get("after", {}).get("release") == summary["checks"]["semantic"]
+        )
+        receipt(
+            folder,
+            mode,
+            "FT-20",
+            candidate,
+            [*proofs, financial, restored],
+            "PASS" if valid else "FAILED",
+        )
+        audit = dest / "settlements.json"
+        details = json.loads(audit.read_text())
+        receipt(
+            folder,
+            mode,
+            "AT-184",
+            candidate,
+            [*proofs, financial, audit, *demos],
+            "PASS"
+            if settlement_checks.covered(details)
+            and details["quality"]["release"] == summary["checks"]["gold"]
+            else "FAILED",
+        )
+    for case in CASES:
+        receipt(folder, mode, case, candidate, [*proofs, financial, *demos], status)
 
 
 def main():
@@ -136,26 +255,19 @@ def main():
         blocked = "Reconstrucción del ZIP incompleta"
         verify_package(folder, candidate)
         blocked = None
-        for mode in MODES:
+        # Verificar el supervisor de host antes de ocupar los puertos con Compose.
+        for mode in reversed(MODES):
             try:
                 run = trial(mode, ingestion=True, financial=True)
-                result = json.loads((run / "startup.json").read_text())
-                if result["candidate"] != candidate or result["status"] != "PASS":
-                    raise ValueError("Ensayo ajeno al candidato")
-                dest = folder / mode / "runtime"
-                shutil.copytree(run, dest)
-                proofs = [dest / "startup.json", dest / "ready.json"]
-                for name in ("startup", "provisioning"):
-                    (proof,) = (dest / "checks/G0").glob("*/" + name + ".json")
-                    proofs.append(proof)
-                receipt(folder, mode, "AT-89", candidate, proofs)
-                financial = dest / "financial.json"
-                summary = json.loads(financial.read_text())
-                demos = sorted((dest / "checks/G0").glob("*/airflow-demo.json"))
-                status = validate_report(summary, mode, result["project"], demos)
-                for case in CASES:
-                    receipt(folder, mode, case, candidate, [*proofs, financial, *demos], status)
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                runtime_receipts(run, folder, mode, candidate)
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+                KeyError,
+                TypeError,
+                subprocess.SubprocessError,
+            ) as exc:
                 print("Falló la validación de", mode, type(exc).__name__, flush=True)
                 receipt(folder, mode, "AT-01", candidate, [], "FAILED")
             if checksum(CANDIDATE) != candidate:

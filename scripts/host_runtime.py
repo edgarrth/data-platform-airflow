@@ -20,6 +20,7 @@ from scripts.host_network import (
     addresses,
     inspect_services,
     listeners,
+    monitor,
     recover,
     restrict,
     snapshot,
@@ -252,6 +253,9 @@ def run(config, nodes):
     with ExitStack() as cleanup:
         table = cleanup.enter_context(restrict(nodes, STATE / "filter"))
         original = snapshot(table)
+        current_rules = cleanup.enter_context(monitor(table))
+        if current_rules() != original:
+            raise RuntimeError("Filtro inconsistente al iniciar host")
         checked = time.monotonic()
         processes = []
         cleanup.callback(shutdown, processes)
@@ -286,7 +290,7 @@ def run(config, nodes):
             if time.monotonic() - checked > 20:
                 for attempt in range(2):
                     try:
-                        different = snapshot(table) != original or nodes != addresses(config)
+                        different = current_rules() != original or nodes != addresses(config)
                         break
                     except subprocess.TimeoutExpired:
                         if attempt:
@@ -449,6 +453,17 @@ def supervise(lock, args):
                 )
             cmd, env = command(config, key, ["python", "-c", check + "print('OK " + key + "')"])
             subprocess.run(cmd, env=env, timeout=30, check=True)
+            if key == "airflow-worker":
+                # El proceso de Spark usa su propio Python, incluso al salir de Celery.
+                driver = [
+                    env["PYSPARK_DRIVER_PYTHON"],
+                    "-c",
+                    "from pe.axiz.pipelines.jobs.spark import settlement_inputs, projection; "
+                    "print('OK spark-driver')",
+                ]
+                cmd, env = command(config, key, driver)
+                env["PYTHONPATH"] = env["EDEP_DRIVER_PATH"]
+                subprocess.run(cmd, env=env, timeout=30, check=True)
         return
     recover(STATE / "filter")
     nodes = addresses(config)

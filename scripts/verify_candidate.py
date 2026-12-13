@@ -70,6 +70,22 @@ def verify(folder):
         "locks/requirements-dev.lock",
     )
     run("make", "install-dev", "check", "smoke-analytics", "wheel")
+    run(
+        ".venv/bin/python",
+        "-X",
+        "pycache_prefix=" + str(folder / "artifacts" / "bytecode"),
+        "-m",
+        "compileall",
+        "-q",
+        "scripts",
+        "infrastructure/init",
+        "pipelines/src",
+        "pipelines/dags",
+        "pipelines/jobs",
+        "simulators/src",
+        "platform/data-engineering-sdk/src",
+        "tests",
+    )
     # Reutiliza sólo descargas verificadas por prepare-platform, nunca un entorno instalado.
     cache = []
     for item in ("jars", "duckdb", "connect"):
@@ -80,6 +96,10 @@ def verify(folder):
     run("make", "build-base", "preflight", "MODE=compose")
     sums = Path("artifacts/wheels/SHA256SUMS")
     run("make", "preflight", "MODE=host")
+    for wheel in (folder / sums.parent).glob("*.whl"):
+        with ZipFile(wheel) as archive:
+            if any(name.endswith(".pyc") for name in archive.namelist()):
+                raise ValueError("Bytecode local incluido en " + wheel.name)
     if (folder / sums).read_bytes() != (ROOT / sums).read_bytes():
         raise ValueError("Las wheels difieren de las de la raíz")
     reports = ROOT / "artifacts/reports/candidate"

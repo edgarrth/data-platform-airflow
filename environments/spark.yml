@@ -9,3 +9,4 @@ dependencies:
       - -r locks/requirements-spark.lock
       - -r locks/requirements-platform.lock
       - -r locks/requirements-analytics.lock
+      - -r locks/requirements-excel.lock

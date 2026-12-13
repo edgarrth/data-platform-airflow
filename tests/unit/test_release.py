@@ -6,7 +6,7 @@ import pytest
 from scripts.provisioning import SOURCES, inspect
 from scripts.qualification import verify
 from scripts.release import qualified
-from scripts.validate_all import close_controller, receipt
+from scripts.validate_all import close_controller, missing_evidence_test, receipt
 
 
 def test_incomplete_controller_does_not_certify(tmp_path):
@@ -19,6 +19,20 @@ def test_incomplete_controller_does_not_certify(tmp_path):
     close_controller(tmp_path, "sample")
     assert verify(tmp_path, "AT-63", "host", "sample")[0] == "FAILED"
     assert verify(tmp_path, "AT-01", "compose", "sample")[0] == "NOT_RUN"
+
+
+def test_evidence_removal_only_mutates_copy(tmp_path):
+    mode = "compose"
+    actual = tmp_path / mode
+    actual.mkdir()
+    first = actual / "proof.txt"
+    first.write_text("verified")
+    assert missing_evidence_test(tmp_path, mode, "candidate")["status"] == "BLOCKED"
+    receipt(tmp_path, mode, "AT-54", "candidate", [first])
+    outcome = missing_evidence_test(tmp_path, mode, "candidate")
+    assert outcome["status"] == "PASS" and outcome["removed"] == first.name
+    assert first.read_text() == "verified"
+    assert verify(tmp_path, "AT-54", mode, "candidate")[0] == "PASS"
 
 
 def test_missing_cases_prevent_release(tmp_path):

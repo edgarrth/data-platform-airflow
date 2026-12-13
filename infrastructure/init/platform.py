@@ -346,9 +346,10 @@ def main():
         path.write_text(value)
         path.chmod(0o444)
     with mongo("admin") as client:
-        events.configure(
+        mongo_access = events.configure(
             client, {name: secret("mongo_" + name) for name in ("seed", "cdc", "poll", "catalog")}
         )
+        print("mongo_access=" + json.dumps(mongo_access, sort_keys=True))
     cluster = events.topics(kafka("admin"))
     if cluster != os.environ["KRAFT_CLUSTER_ID"]:
         raise ValueError("Cluster KRaft incorrecto")

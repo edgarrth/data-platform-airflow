@@ -4,6 +4,7 @@ import ipaddress
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import time
@@ -125,9 +126,13 @@ def listeners():
 
 
 def snapshot(table):
-    seen = json.loads(
+    return parse_rules(
         subprocess.check_output([*nft(), "-j", "list", "table", "inet", table], timeout=15)
     )
+
+
+def parse_rules(payload):
+    seen = json.loads(payload)
     chains = [r["chain"] for r in seen["nftables"] if "chain" in r]
     actual = [r["rule"] for r in seen["nftables"] if "rule" in r]
     if len(chains) != 1 or (chains[0]["hook"], chains[0]["prio"], chains[0]["policy"]) != (
@@ -143,6 +148,57 @@ def snapshot(table):
             if "counter" in expr:
                 expr["counter"] = None
     return actual
+
+
+# Sólo se recibe una señal de lectura. El nombre de tabla queda fijado al arrancar.
+_READER = r"""
+while IFS= read -r -t 120 request && [[ "$request" == check ]]; do
+    /usr/sbin/nft -j list table inet "$1" || exit 1
+    printf '\0'
+done
+"""
+
+
+def read_rules(process, timeout=15):
+    if process.poll() is not None:
+        raise RuntimeError("Terminó el lector del filtro")
+    process.stdin.write(b"check\n")
+    process.stdin.flush()
+    deadline = time.monotonic() + timeout
+    data = bytearray()
+    while len(data) < 65536:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+            raise TimeoutError("Sin respuesta del lector del filtro")
+        chunk = os.read(process.stdout.fileno(), 4096)
+        if not chunk:
+            raise RuntimeError("Lectura incompleta del filtro")
+        data.extend(chunk)
+        if data.endswith(b"\0"):
+            return parse_rules(data[:-1])
+    raise ValueError("Respuesta excesiva del lector del filtro")
+
+
+@contextmanager
+def monitor(table):
+    """En WSL se mantiene una sola sesión para consultar la tabla de este ensayo."""
+    if not re.fullmatch("edep_[a-f0-9]{32}", table):
+        raise ValueError("Identificador de tabla inválido")
+    cmd = nft()
+    if cmd[0] != "wsl.exe":
+        yield lambda: snapshot(table)
+        return
+    args = [*cmd[:-1], "/usr/bin/bash", "-p", "-c", _READER, "edep-filter", table]
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as reader:
+        try:
+            yield lambda: read_rules(reader)
+        finally:
+            with defer_signals():
+                reader.stdin.close()
+                try:
+                    reader.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    reader.kill()
 
 
 def remove_table(table):

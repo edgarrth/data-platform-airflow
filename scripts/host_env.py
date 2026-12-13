@@ -18,7 +18,10 @@ IMPORTS = {
     "metadata": "requests psycopg httpx",
     "airflow": "airflow airflow.providers.apache.kafka airflow.providers.fab celery tink pglast",
     "analytics": "duckdb pyiceberg pyarrow sklearn skops shap",
-    "spark": "pyspark pyspark.sql psycopg pyarrow",
+    "spark": (
+        "pyspark pyspark.sql psycopg pyarrow openpyxl defusedxml tink "
+        "pe.axiz.pipelines.jobs.spark.settlement_inputs pe.axiz.pipelines.jobs.spark.projection"
+    ),
     "flink": "pyflink pyflink.datastream",
 }
 

@@ -10,6 +10,32 @@ from .signals import ROUTES
 CDC = {topic: name for topic, name in ROUTES.items() if topic.startswith("cdc.")}
 
 
+# Una búsqueda por partición en la PK (generación, tópico, partición, offset).
+# Dentro de una ventana, la unicidad de la PK permite validar el rango por su tamaño.
+CHECK_CONTINUITY = """
+WITH boundaries AS MATERIALIZED (
+    SELECT generation,topic,partition_id,min(kafka_offset) AS first_offset,
+           max(kafka_offset)-min(kafka_offset)+1<>count(*) AS internal_gap
+    FROM control.stream_delivery WHERE window_id=%s
+    GROUP BY generation,topic,partition_id
+)
+SELECT CASE WHEN b.internal_gap THEN 'INTERNAL_GAP'
+            WHEN prior.kafka_offset<>b.first_offset-1 THEN 'BOUNDARY_GAP'
+            ELSE 'UNVALIDATED' END
+FROM boundaries b
+LEFT JOIN LATERAL (
+    SELECT d.kafka_offset,d.window_id FROM control.stream_delivery d
+    WHERE d.generation=b.generation AND d.topic=b.topic
+      AND d.partition_id=b.partition_id AND d.kafka_offset<b.first_offset
+    ORDER BY d.kafka_offset DESC LIMIT 1
+) prior ON true
+LEFT JOIN control.cdc_validation c ON c.window_id=prior.window_id
+WHERE b.internal_gap OR prior.kafka_offset<>b.first_offset-1
+   OR (prior.window_id IS NOT NULL AND c.window_id IS NULL)
+ORDER BY b.partition_id LIMIT 1
+"""
+
+
 def digest(*fields):
     return hashlib.sha256(
         json.dumps(fields, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -136,22 +162,15 @@ def reconcile(db, s3, item, owner):
                     (item["window_id"],),
                 )
             return {**item, "existing": existing[1] is not None, "comparison": comparison}
-        if db.execute(
-            """SELECT 1 FROM control.stream_delivery prior JOIN control.stream_delivery current
-            ON prior.generation=current.generation AND prior.topic=current.topic AND prior.partition_id=current.partition_id
-            AND prior.kafka_offset=current.kafka_offset-1
-            LEFT JOIN control.cdc_validation c ON prior.window_id=c.window_id
-            WHERE current.window_id=%s AND current.window_id<>prior.window_id AND c.window_id IS NULL LIMIT 1""",
-            (item["window_id"],),
-        ).fetchone():
-            raise ValueError("Hay una ventana CDC anterior sin validar")
-        # Una partición CDC dedicada no puede perder entregas en medio de su rango.
-        if db.execute(
-            """SELECT partition_id FROM control.stream_delivery WHERE window_id=%s
-            GROUP BY partition_id HAVING max(kafka_offset)-min(kafka_offset)+1<>count(*)""",
-            (item["window_id"],),
-        ).fetchone():
-            raise ValueError("Hueco de transporte dentro de la ventana")
+        issue = db.execute(CHECK_CONTINUITY, (item["window_id"],)).fetchone()
+        if issue:
+            raise ValueError(
+                {
+                    "UNVALIDATED": "Hay una ventana CDC anterior sin validar",
+                    "INTERNAL_GAP": "Hueco de transporte dentro de la ventana",
+                    "BOUNDARY_GAP": "Hueco de transporte entre ventanas",
+                }[issue[0]]
+            )
         with db.cursor() as cur:
             cur.executemany(
                 """INSERT INTO control.cdc_change(topic,identity_sha256,generation,partition_id,kafka_offset,operation,business_key_sha256)

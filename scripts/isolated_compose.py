@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from scripts import mongo_checks, reporting_checks
 from scripts.evidence import ROOT
 from scripts.financial_trial import run as financial_run
 from scripts.host_network import APPS, HOST, JOBS, listeners, recover
@@ -232,6 +233,15 @@ def run(work, project, evidence, mode="compose", *, ingestion=False, financial=F
                 print(invoke([platform, "-m", "scripts.host_spark"], 200).strip(), flush=True)
             if host and supervisor.poll() is not None:
                 raise RuntimeError("El supervisor se detuvo al verificar Spark")
+            if financial:
+                baseline = reporting_checks.inspect(work, dc, invoke)
+                (evidence / "reporting.json").write_text(json.dumps(baseline, indent=2) + "\n")
+                try:
+                    mongo = mongo_checks.inspect(dc, invoke, platform, mode, project)
+                except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                    mongo = {"error": type(exc).__name__}
+                    print(project, "AT-179", mongo["error"], flush=True)
+                (evidence / "mongo.json").write_text(json.dumps(mongo, indent=2) + "\n")
             if ingestion:
                 for extra in (
                     [],
@@ -261,7 +271,7 @@ def run(work, project, evidence, mode="compose", *, ingestion=False, financial=F
             ):
                 print(invoke([python, "-m", "scripts." + script, *args], 240).strip(), flush=True)
             if financial:
-                financial_run(mode, project, platform, invoke, evidence)
+                financial_run(mode, project, platform, invoke, evidence, dc)
                 if host and supervisor.poll() is not None:
                     raise RuntimeError("El supervisor host terminó durante el recorrido financiero")
             shutil.copytree(work / "artifacts/evidence", evidence / "checks")

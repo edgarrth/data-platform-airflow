@@ -58,7 +58,7 @@ def drain(api, dags, deadline):
             time.sleep(3)
 
 
-def exercise(api, dags, timeout, *, conf=None):
+def exercise(api, dags, timeout, *, conf=None, wait_for_windows=False):
     inventory = {
         row["dag_id"]: row["is_paused"]
         for row in api.request("GET", "", params={"limit": 100})["dags"]
@@ -67,6 +67,8 @@ def exercise(api, dags, timeout, *, conf=None):
         raise ValueError(f"DAGs no registrados: {sorted(set(dags) - inventory.keys())}")
     if not dags:
         raise ValueError("Sin DAGs seleccionados")
+    if wait_for_windows and set(dags) != set(EVENTS):
+        raise ValueError("La validación del corte inicial requiere P31 y C02")
     since = datetime.now(UTC)
     completed = {}
     with ExitStack() as stack:
@@ -99,6 +101,11 @@ def exercise(api, dags, timeout, *, conf=None):
                 time.sleep(5)
         if pending:
             raise TimeoutError("Sin confirmación de " + ", ".join(pending))
+        if wait_for_windows:
+            from scripts import initial_windows
+
+            windows = initial_windows.wait(api, dags, since, deadline)
+            record("initial-windows", dict(status="PASS", windows=windows))
         drain(api, [dag for dag in dags if inventory[dag]], deadline)
     return completed
 
@@ -107,6 +114,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("dags", nargs="*", default=None)
     parser.add_argument("--timeout", type=int, default=720)
+    parser.add_argument(
+        "--wait-for-windows",
+        action="store_true",
+        help="Mantener P31 y C02 habilitados hasta reconciliar toda la semilla inicial.",
+    )
     parser.add_argument(
         "--risk-history",
         action="store_true",
@@ -151,7 +163,11 @@ def main():
             if not any(r["state"] == "success" for r in api.runs("authorizations_full_load")):
                 exercise(api, ["authorizations_full_load"], opts.timeout)
         data = exercise(
-            api, dags, opts.timeout, conf={"risk_history": True} if opts.risk_history else None
+            api,
+            dags,
+            opts.timeout,
+            conf={"risk_history": True} if opts.risk_history else None,
+            wait_for_windows=opts.wait_for_windows,
         )
     print(record("airflow-demo", dict(status="PASS", dags=data)).relative_to(ROOT))
 
