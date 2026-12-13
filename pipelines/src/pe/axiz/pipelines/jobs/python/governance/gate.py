@@ -5,6 +5,7 @@ from contextlib import closing
 from .catalog import Catalog
 from .inventory import cuts, link, sync
 from .lineage import EDGES
+from .profiling import PROFILES
 from .results import QUALITY_CASE, contracts, quality
 
 PROCESSES = {"G01": sync, "G02": link, "G03": quality, "G04": contracts}
@@ -42,7 +43,7 @@ def required_counts(db, ctx):
     return {
         "G01": ctx["tables"],
         "G02": len(EDGES),
-        "G03": tests + 1 if tests else 0,
+        "G03": tests + len(PROFILES) if tests else 0,
         "G04": ctx["tables"],
     }
 
@@ -75,6 +76,16 @@ def record(db, code, ctx, n, run):
                 (ctx["release"],),
             )
     return ctx
+
+
+def revalidate(db, key):
+    """P26 vuelve a leer Polaris y OM. Esta ruta nunca repara el catálogo."""
+    context = resolve(db)
+    if not verified(db, context) or context["release"] != key:
+        raise ValueError("Evidencia de catálogo ausente o caducada")
+    with closing(Catalog()) as client:
+        if contracts(db, client, write=False) != context["tables"] or not verified(db, context):
+            raise ValueError("El catálogo cambió antes de certificar")
 
 
 def verified(db, ctx):

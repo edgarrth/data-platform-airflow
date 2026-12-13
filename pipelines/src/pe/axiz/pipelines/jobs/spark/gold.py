@@ -7,14 +7,14 @@ from psycopg.types.json import Jsonb
 
 from ..python.processing.plans import digest
 from . import runtime
+from .incremental import GRAINS, materialize
 
 DIMENSIONS = {
     "dim_date": """SELECT explode(sequence(min(business_date),max(business_date),interval 1 day)) business_date FROM payments""",
     "dim_currency": "SELECT DISTINCT currency,target_currency FROM fx_rates",
     "dim_customer": "SELECT customer_id,segment,country FROM customers WHERE is_current",
     "dim_merchant": """SELECT sha2(record_id,256) merchant_key,merchant_id,name_synthetic,mcc,status,
-  CASE WHEN row_number() OVER (PARTITION BY merchant_id ORDER BY source_version)=1
-    THEN least(valid_from,(SELECT min(occurred_at) FROM payments)) ELSE valid_from END valid_from,
+    valid_from,
     valid_to,is_current FROM merchants WHERE NOT deleted""",
 }
 
@@ -124,22 +124,21 @@ def build(release):
                 ).createOrReplaceTempView(name)
             snapshots = {}
             counts = {}
+            changes = {}
             for name, sql in {**DIMENSIONS, **FACTS, **MARTS}.items():
                 output = spark.sql(sql)
                 table = f"lake.gold.{name}"
-                output.createOrReplaceTempView("stage_gold")
-                spark.sql(
-                    f"CREATE TABLE IF NOT EXISTS {table} ({output.schema.toDDL()}) USING iceberg TBLPROPERTIES ('format-version'='2')"
-                )
-                spark.sql(f"INSERT OVERWRITE {table} SELECT * FROM stage_gold")
-                snap = spark.sql(f"SELECT snapshot_id FROM {table}.refs WHERE name='main'").first()[
-                    0
-                ]
-                snapshots[name] = snap
-                frozen = spark.sql(f"SELECT * FROM {table} VERSION AS OF {snap}")
+                output.persist()
+                try:
+                    frozen, change = materialize(spark, table, output, GRAINS[name], partition=True)
+                finally:
+                    output.unpersist()
+                snapshots[name] = change["snapshot"]
+                changes[name] = change
                 frozen.createOrReplaceTempView(name)
-                counts[name] = frozen.count()
+                counts[name] = change["rows"]
             report = verify(spark, cuts, counts)
+            report["materializations"] = changes
             with db.transaction():
                 db.execute(
                     """UPDATE control.gold_candidate SET snapshots=%s,counts=%s,verification=%s,built_at=clock_timestamp()

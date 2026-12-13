@@ -63,7 +63,12 @@ def source(monkeypatch):
                 password=password,
             )
             with psycopg.connect(**connection, autocommit=True) as db:
-                assert migrate(db) == ["V0001__payment_source.sql", "V0002__risk_history.sql"]
+                assert migrate(db) == [
+                    "V0001__payment_source.sql",
+                    "V0002__risk_history.sql",
+                    "V0003__reference_history.sql",
+                    "V0004__authorization_outbox.sql",
+                ]
                 assert migrate(db) == []
                 reader = secrets.token_hex(24)
                 verifier = db.pgconn.encrypt_password(
@@ -87,6 +92,57 @@ def source(monkeypatch):
                 yield db, {**connection, "user": "master_reader", "password": reader}
         finally:
             compose("down", "--volumes", "--timeout", "5")
+
+
+def test_outbox(source):
+    from psycopg.types.json import Jsonb
+
+    from infrastructure.init import outbox
+
+    db, _ = source
+    auth = dict(
+        authorization_id="a1",
+        card_id="tok_1",
+        merchant_id="m1",
+        amount="10.00",
+        currency="PEN",
+        status="APPROVED",
+        source_version=1,
+        occurred_at="2026-01-01T00:00:00-05:00",
+    )
+    payload = outbox.event(auth, "a1")
+    db.execute(
+        "CREATE TEMP TABLE batch AS SELECT authorization_id,card_id,merchant_id,amount,currency,status,occurred_at,NULL::jsonb payload FROM payments.authorizations WITH NO DATA"
+    )
+    db.execute(
+        "INSERT INTO batch VALUES('a1','tok_1','m1',10,'PEN','APPROVED',%s,%s)",
+        (auth["occurred_at"], Jsonb(payload)),
+    )
+    with pytest.raises(RuntimeError), db.transaction(), db.cursor() as cur:
+        outbox.stage(cur, "seed")
+        raise RuntimeError
+    assert db.execute("SELECT count(*) FROM payments.authorizations").fetchone() == (0,)
+    assert db.execute("SELECT count(*) FROM payments.authorization_outbox").fetchone() == (0,)
+    for _ in range(2):
+        with db.transaction(), db.cursor() as cur:
+            outbox.stage(cur, "seed")
+    observed = []
+
+    def lose_ack(rows):
+        observed.extend(rows)
+        raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        outbox.deliver(db, "seed", 1, lambda _: False, lose_ack)
+    assert db.execute("SELECT sent_at FROM payments.authorization_outbox").fetchone() == (None,)
+    outbox.deliver(db, "seed", 1, lambda _: True, observed.extend)
+    outbox.deliver(db, "seed", 1, lambda _: True, observed.extend)
+    assert observed == [("a1", payload)]
+    assert db.execute("SELECT count(sent_at) FROM payments.authorization_outbox").fetchone() == (1,)
+    db.execute("UPDATE payments.customers SET monthly_income=123.45 WHERE customer_id='c1'")
+    assert db.execute(
+        "SELECT effective_at=updated_at,source_version FROM payments.customers WHERE customer_id='c1'"
+    ).fetchone() == (True, 2)
 
 
 def slot_release_ms(db):

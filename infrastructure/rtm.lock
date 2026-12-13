@@ -1,0 +1,5 @@
+e8c517948eff7088a7aa07449aa8eafa4a15a8d50319de2525a6fd26622476c6 https://files.pythonhosted.org/packages/46/b2/4e28aaffe28db4745ac5df3ee9115719c1b5da5cce4106bee99c82d1eb2c/pyspark-4.3.0.tar.gz
+f77a5060d6936a9144023584232f9de3f2248f1abfe156e9d31795f18770674f https://repo.maven.apache.org/maven2/org/apache/commons/commons-pool2/2.13.1/commons-pool2-2.13.1.jar
+014b4ef36884478a932641818b080c36a8f8e2e92dc771e800c9d2694f4f83d8 https://repo.maven.apache.org/maven2/org/apache/kafka/kafka-clients/3.9.2/kafka-clients-3.9.2.jar
+3e458fbf575e8bcdb58f2f3b1a6c51b60e47a75c627f242bc6911fb04de6939b https://repo.maven.apache.org/maven2/org/apache/spark/spark-sql-kafka-0-10_2.13/4.3.0/spark-sql-kafka-0-10_2.13-4.3.0.jar
+e36eeca0a3950518567fa8d744e9948880fdc79a478baadad00e305d145d97c9 https://repo.maven.apache.org/maven2/org/apache/spark/spark-token-provider-kafka-0-10_2.13/4.3.0/spark-token-provider-kafka-0-10_2.13-4.3.0.jar

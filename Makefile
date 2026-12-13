@@ -127,7 +127,7 @@ smoke-silver: rest-images
 .PHONY: test-source
 test-source: wheel
 	uv pip install --offline --no-deps --reinstall --python $(WORKER_PYTHON) $(WHEELS)/axiz_pipelines-0.1.0-py3-none-any.whl
-	$(WORKER_PYTHON) -m pytest -q tests/integration/source/relational.py::test_consistency --junitxml=artifacts/reports/source.xml
+	$(WORKER_PYTHON) -m pytest -q tests/integration/source/relational.py::test_consistency tests/integration/source/relational.py::test_outbox --junitxml=artifacts/reports/source.xml
 
 .PHONY: smoke-masters test-master-commit
 smoke-masters: rest-images
@@ -333,9 +333,29 @@ host-env: wheel
 test-interfaces:
 	$(PLATFORM_PYTHON) -m scripts.interfaces
 
+.PHONY: prepare-rtm test-stream-benchmark test-incremental
+prepare-rtm:
+	$(PYTHON) -m scripts.rtm
+
+test-stream-benchmark:
+	$(WORKER_PYTHON) -m scripts.stream_benchmark
+
+.PHONY: test-flink-scoring
+test-flink-scoring:
+	PYTHONPATH=artifacts/ml-deps:pipelines/src:. OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 artifacts/conda/envs/edep-flink/bin/python tests/integration/streaming/scoring.py
+
+DELTA_TEST_JARS = artifacts/jars/delta-spark_4.1_2.13-4.3.1.jar,artifacts/jars/delta-storage-4.3.1.jar
+SPARK_LOCAL = artifacts/conda/envs/edep-spark/bin
+SPARK_TEST = SPARK_LOCAL_IP=127.0.0.1 PYTHONPATH="$(CURDIR)/pipelines/src:$(CURDIR)/platform/data-engineering-sdk/src:$(CURDIR)" PYSPARK_PYTHON="$(CURDIR)/$(SPARK_LOCAL)/python" PYSPARK_DRIVER_PYTHON="$(CURDIR)/$(SPARK_LOCAL)/python" $(SPARK_LOCAL)/spark-submit --master 'local[2]' --driver-memory 688m --conf spark.ui.showConsoleProgress=false --jars $(or $(1),artifacts/jars/iceberg-spark-runtime-4.1_2.13-1.12.0.jar)
+test-incremental:
+	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m pytest -q tests/integration/lakehouse/maintenance.py --junitxml=artifacts/reports/maintenance.xml
+	$(SPARK_TEST) tests/integration/lakehouse/incremental.py
+	$(call SPARK_TEST,$(DELTA_TEST_JARS)) tests/integration/lakehouse/retention.py
+	$(SPARK_TEST) tests/integration/streaming/stateful.py
+
 .PHONY: test-flink-control
 test-flink-control:
-	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m pytest -q tests/integration/streaming/recovery.py --junitxml=artifacts/reports/flink-control.xml
+	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m pytest -q tests/integration/streaming/recovery.py tests/integration/streaming/resilience.py --junitxml=artifacts/reports/flink-control.xml
 
 .PHONY: test-isolated-compose
 test-isolated-compose:

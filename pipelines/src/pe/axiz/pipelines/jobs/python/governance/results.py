@@ -4,10 +4,51 @@ from .bindings import verify_contract, verify_table
 from .inventory import BASE, cuts
 from .lineage import EDGES, reconcile
 from .ownership import verify_organization
-from .profiling import profile_settlements
+from .profiling import PROFILES, profile
 from .vocabulary import verify_vocabulary
 
 QUALITY_CASE = "CRY-SFTP-01"
+
+
+def trace(client, case, rule, phase, dimension, *, write):
+    old = f"Resultados de {rule} calculados por P11 en {phase}"
+    target = (
+        old + f". Riesgo settlement.{dimension}. Control detectivo {rule}.{phase}. "
+        "Responsable del dato finance_data. Responsable del control data_governance. "
+        "Producto FinancialReconciliation. Consultar ops_reporting.quality_traceability "
+        "en platform_control por evaluation_id para el lote, la ejecución y la resolución."
+    )
+    path = "dataQuality/testCases"
+    if case.get("description") == old and write:
+        client.patch(
+            path,
+            case["id"],
+            [
+                dict(op="test", path="/description", value=old),
+                dict(op="replace", path="/description", value=target),
+            ],
+        )
+        saved = client.entity(path, case["fullyQualifiedName"])
+        if saved["id"] != case["id"]:
+            raise ValueError("Sustitución de caso de calidad")
+        case = saved
+    if case.get("description") != target or case.get("deleted"):
+        raise ValueError("Trazabilidad de control divergente " + rule)
+
+
+def verify_controls(db, client):
+    rows = db.execute(
+        """SELECT DISTINCT q.rule_id,q.check_phase,q.dimension,q.rule_version
+      FROM control.quality_result q JOIN control.quality_evaluation_plan p USING(plan_id)
+      WHERE p.case_id=%s""",
+        (QUALITY_CASE,),
+    ).fetchall()
+    if not rows:
+        raise ValueError("Sin controles verificables")
+    for rule, phase, dimension, version in rows:
+        fqn = BASE + f"silver.settlements.edep_{rule}_{phase}_v{version}"
+        case = client.entity("dataQuality/testCases", fqn)
+        trace(client, case, rule, phase, dimension, write=False)
 
 
 def quality(db, client):
@@ -44,6 +85,7 @@ def quality(db, client):
                 entityLink=f"<#E::table::{fqn}>",
                 description=f"Resultados de {rule} calculados por P11 en {phase}",
             )
+            trace(client, case, rule, phase, dimension, write=True)
             cases[name] = case["fullyQualifiedName"]
         target = root + "testCases/testCaseResults/" + cases[name]
         stamp = int(ended.timestamp() * 1000)
@@ -66,11 +108,15 @@ def quality(db, client):
         count += 1
     if not count:
         raise ValueError("G03 requiere resultados de calidad")
-    profile_settlements(db, client)
-    return count + 1
+    for name in PROFILES:
+        profile(db, client, name, write=True)
+    return count + len(PROFILES)
 
 
-def contracts(db, client):
+def contracts(db, client, *, write=True):
+    from .attestation import attest
+
+    ids = {}
     verify_organization(client)
     verify_vocabulary(client)
     names = cuts(db)
@@ -84,7 +130,10 @@ def contracts(db, client):
             raise ValueError("Ficha de gobierno incompleta")
         contract = client.get(
             "dataContracts/entity", entityId=item["id"], entityType="table", missing=True
-        ) or client.put(
+        )
+        if not contract and not write:
+            raise ValueError("Falta el contrato vigente de " + name)
+        contract = contract or client.put(
             "dataContracts",
             name="edep_" + name.replace(".", "_"),
             description=f"Esquema verificado de {name} para el laboratorio",
@@ -100,9 +149,16 @@ def contracts(db, client):
         )
         confirmed = client.get("dataContracts/" + contract["id"])
         verify_contract(item, confirmed)
+        if confirmed.get("deleted") or confirmed["id"] != contract["id"]:
+            raise ValueError("Contrato eliminado o sustituido")
+        ids[name] = confirmed["id"]
         assets[name] = item
     for src, dst in EDGES:
         if src not in assets or dst not in assets:
             raise ValueError(f"Falta un activo de linaje {src} → {dst}")
         reconcile(client, assets[src], assets[dst], write=False)
+    for name in PROFILES:
+        profile(db, client, name, write=False)
+    verify_controls(db, client)
+    attest(db, names, assets, ids, write=write)
     return len(assets)

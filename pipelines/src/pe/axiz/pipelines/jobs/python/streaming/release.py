@@ -1,9 +1,14 @@
 """Control finito de Flink. Nunca acepta comandos, rutas o nombres de clase del solicitante."""
 
+import gzip
+import hashlib
+import json
 import os
 import re
 import subprocess
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 import requests
@@ -29,7 +34,11 @@ def validate(conf):
     if action != "START" or previous or approval is not None:
         approval = str(UUID(str(approval)))
     model = conf.get("model_release", "PENDING_MODEL")
-    if model != "PENDING_MODEL" or action == "UPDATE_RELEASE":
+    if model != "PENDING_MODEL":
+        if key != "fraud_risk_live":
+            raise ValueError("Sólo fraude admite versión de modelo")
+        model = str(UUID(model))
+    elif action == "UPDATE_RELEASE":
         raise ValueError("Se requiere un artefacto M06 aprobado y compatible")
     return dict(
         job_key=key,
@@ -62,6 +71,19 @@ def acquire(db, order, run):
             ).fetchone()
         ):
             raise PermissionError("Orden no autorizada")
+        current_model = db.execute(
+            "SELECT model_release FROM control.flink_job WHERE job_key=%s", (key,)
+        ).fetchone()[0]
+        if action not in {"UPDATE_RELEASE", "ROLLBACK"} and current_model != order["model_release"]:
+            raise ValueError("Se requiere transición aprobada de modelo")
+        if action == "UPDATE_RELEASE" and (
+            current_model == order["model_release"]
+            or not db.execute(
+                "SELECT 1 FROM ml_control.active WHERE model_id='transaction_fraud_detection' AND candidate_id=%s",
+                (order["model_release"],),
+            ).fetchone()
+        ):
+            raise ValueError("La nueva versión de fraude no está activa")
         if action != "START" and status != "RUNNING":
             raise ValueError("El trabajo no está activo")
         if action == "ROLLBACK" and not savepoint:
@@ -203,9 +225,15 @@ def submit(op, restore):
             str(op["generation"]),
         ]
     )
-    result = subprocess.run(
-        command, env=env, check=True, capture_output=True, text=True, timeout=120
-    )
+    with TemporaryDirectory() as folder:
+        payload = op.get("_payload")
+        if payload:
+            path = Path(folder) / "approved.json.gz"
+            path.write_bytes(payload)
+            command.extend(["--bundle", str(path), "--sha256", hashlib.sha256(payload).hexdigest()])
+        result = subprocess.run(
+            command, env=env, check=True, capture_output=True, text=True, timeout=120
+        )
     match = re.search(r"JobID ([a-f0-9]{32})", result.stdout)
     if not match:
         raise RuntimeError("CLI sin ACK de submit")
@@ -215,6 +243,16 @@ def submit(op, restore):
 def apply(db, op):
     key = op["job_key"]
     restore = None
+    payload = None
+    if op["model_release"] != "PENDING_MODEL" and op["action"] != "STOP_WITH_SAVEPOINT":
+        from ..ml.worker import isolated
+
+        approved = isolated("F01", dict(candidate=op["model_release"]))
+        payload = gzip.compress(
+            json.dumps(approved, sort_keys=True, allow_nan=False).encode(), mtime=0
+        )
+        if len(payload) > 32 * 1024**2:
+            raise ValueError("Versión demasiado grande para distribución")
     if op["action"] != "START":
         restore = stop(db, op)
         if op["action"] == "STOP_WITH_SAVEPOINT":
@@ -235,7 +273,7 @@ def apply(db, op):
         else:
             if api("/overview")["slots-available"] < 1:
                 raise RuntimeError("No hay slots para el trabajo")
-            job_id = submit(op, restore)
+            job_id = submit(dict(op, _payload=payload) if payload else op, restore)
         db.execute(
             "UPDATE control.flink_operation SET job_id=%s WHERE run_id=%s", (job_id, op["run"])
         )
@@ -281,7 +319,7 @@ def persist(db, op):
             model_release=op["model_release"],
         )
         db.execute(
-            """UPDATE control.flink_job SET generation=%s,job_id=%s,state=%s,checkpoint_path=%s,
+            """UPDATE control.flink_job SET generation=%s,job_id=%s,state=%s,checkpoint_path=%s,model_release=%s,
             savepoint_path=coalesce((SELECT savepoint_path FROM control.flink_operation WHERE run_id=%s),savepoint_path),
             owner=NULL,lease_until=NULL WHERE job_key=%s""",
             (
@@ -289,6 +327,7 @@ def persist(db, op):
                 op["job_id"],
                 state,
                 op["verified_checkpoint"],
+                op["model_release"],
                 op["run"],
                 op["job_key"],
             ),

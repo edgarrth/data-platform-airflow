@@ -6,6 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from ..processing.plans import digest
+from . import predictions
 from .dispatch import records
 
 TOPICS = {
@@ -38,7 +39,7 @@ def pending(db, process):
     ][:12]
 
 
-def validate(event, topic):
+def validate(event, topic, assigned=None):
     name, field, job = TOPICS[topic]
     if (
         event["output_topic"] != topic
@@ -82,15 +83,7 @@ def validate(event, topic):
         ):
             raise ValueError("Métrica inválida")
     elif name == "risk_predictions":
-        expected = digest(
-            ["transaction_fraud_detection", event["transaction_id"], event["occurred_at"]]
-        ).hex()
-        if (
-            event["decision"] != "PENDING_MODEL"
-            or any(event[k] is not None for k in ("score", "model_version", "artifact_sha256"))
-            or event["reason_code"] != "NO_APPROVED_RELEASE"
-        ):
-            raise ValueError("Predicción sin una release aprobada verificable")
+        expected = predictions.validate(event, assigned)
     else:
         expected = digest(["alert", event["event_id"]]).hex()
     if event[field] != expected:
@@ -101,16 +94,63 @@ def validate(event, topic):
 def decode(db, s3, item):
     topic = item["dataset"]
     seen = {}
+    scoring = topic == "risk.predictions.v1"
+    releases = {}
+    accepted = []
+    rejected = []
     for record in records(db, s3, item):
-        event = json.loads(base64.b64decode(record["value"], validate=True))
-        key = validate(event, topic)
-        signature = digest({k: v for k, v in event.items() if k != "emitted_at"}).hex()
-        index = (key, event["revision"])
-        if index in seen:
-            if seen[index] != signature:
-                raise ValueError("Revisión contradictoria")
+        position = (item["generation"], topic, record["partition"], record["offset"])
+        try:
+            event = json.loads(base64.b64decode(record["value"], validate=True))
+            if scoring:
+                generation = event["generation"]
+                if type(generation) is not int or not 0 < generation < 2**63:
+                    raise ValueError("Generación no válida")
+                if generation not in releases:
+                    releases[generation] = predictions.assignment(db, generation)
+            key = validate(event, topic, releases[generation] if scoring else None)
+            signature = digest({k: v for k, v in event.items() if k != "emitted_at"}).hex()
+            if scoring:
+                if event["model_version"] is not None:
+                    signature = predictions.signature(event)
+                accepted.append(
+                    (
+                        *position,
+                        key,
+                        event["revision"],
+                        event["model_version"],
+                        predictions.moment(event["decision_at"]),
+                        event["decision"],
+                        Decimal(str(event["score"])) if event["score"] is not None else None,
+                        predictions.provenance(event),
+                        predictions.POLICY,
+                    )
+                )
+        except (ValueError, KeyError, TypeError, OverflowError):
+            if not scoring:
+                raise
+            rejected.append((*position, "INVALID_PREDICTION"))
             continue
-        seen[index] = signature
+        index = (key, event["revision"])
+        previous = seen.get(index)
+        if previous:
+            if not scoring and previous[0] != signature:
+                raise ValueError("Revisión contradictoria")
+            if (
+                record["partition"] != previous[2]["partition"]
+                or record["offset"] >= previous[2]["offset"]
+            ):
+                continue
+        seen[index] = (signature, event, record)
+    disputed = predictions.register(db, accepted, rejected) if scoring else set()
+    for (key, revision), (signature, event, record) in seen.items():
+        if (key, revision) in disputed:
+            continue
+        extra = (
+            (event["artifact_sha256"], event.get("feature_snapshot_id"), event.get("threshold"))
+            if scoring
+            else ()
+        )
         yield (
             key,
             event["revision"],
@@ -134,4 +174,5 @@ def decode(db, s3, item):
             record["partition"],
             record["offset"],
             item["window_id"],
+            *extra,
         )

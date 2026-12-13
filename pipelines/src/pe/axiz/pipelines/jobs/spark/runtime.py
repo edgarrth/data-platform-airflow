@@ -52,7 +52,7 @@ def storage():
     )
 
 
-def session(name):
+def session(name, *, lab=False):
     from pyspark.sql import SparkSession
 
     credentials = config("spark_storage")
@@ -102,6 +102,10 @@ def session(name):
         "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
         "spark.redaction.regex": "(?i)secret|password|token|access[.]?key|credential",
     }
+    if lab:
+        from .lab import storage_options
+
+        settings.update(storage_options())
     settings.update({"spark.sql.catalog.lake." + k: v for k, v in catalog.items()})
     spark = SparkSession.builder.appName("edep-" + name).config(map=settings).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")

@@ -86,7 +86,7 @@ def test_reclassification_blocks_read(monkeypatch, tag):
     compute = Mock()
     monkeypatch.setattr(profiling, "compute", compute)
     with pytest.raises(ValueError, match="clasificación"):
-        profiling.profile_settlements(Mock(), client)
+        profiling.profile(Mock(), client, profiling.TABLE, write=True)
     compute.assert_not_called()
 
 
@@ -97,7 +97,7 @@ def test_profile_blocks_table_replacement(monkeypatch):
     monkeypatch.setattr(profiling, "compute", Mock())
     monkeypatch.setattr(profiling, "cuts", lambda db: {profiling.TABLE: 123})
     with pytest.raises(ValueError, match="sustituidos"):
-        profiling.profile_settlements(Mock(), client)
+        profiling.profile(Mock(), client, profiling.TABLE, write=True)
     client.call.assert_not_called()
 
 
@@ -110,6 +110,8 @@ def test_gate_requires_complete_g03(monkeypatch):
     db.execute.return_value.fetchall.return_value = rows
     assert not gate.verified(db, ctx)
     rows.append(("G03", 161))
+    assert not gate.verified(db, ctx)
+    rows.append(("G03", 163))
     assert gate.verified(db, ctx)
     db.execute.return_value.fetchone.return_value = (0,)
     assert not gate.verified(db, ctx)
@@ -147,3 +149,56 @@ def test_no_writer_provisioned_after_incomplete_glossary(monkeypatch):
     assert not any(
         call.args[0] in ("policies", "roles", "users") for call in admin.put.call_args_list
     )
+
+
+@pytest.mark.parametrize("name", ["silver.payments", "silver.authorizations"])
+def test_payment_profiles_are_aggregate_only(connection, name):
+    connection.execute("""CREATE TABLE events AS SELECT 12.50 amount, 'PEN' currency,
+        'APPROVED' status, DATE '2026-01-01' business_date, 'never-send' account""")
+    result = profiling.aggregate(connection, "events", 1000, 123, 1, 5, name)
+    fields = {item["name"]: item for item in result["columnProfile"]}
+    assert set(fields) == set(profiling.PROFILES[name])
+    assert fields["amount"]["median"] == 12.5
+    assert fields["status"]["distinctCount"] == 1
+    assert all(
+        private not in str(result) for private in ("never-send", "APPROVED", "PEN", "account")
+    )
+    client = Mock()
+    client.get.return_value = {"data": []}
+    assert not profiling.visible(client, result, profiling.BASE + name)
+    assert all(
+        call.args[0].startswith("tables/" + profiling.BASE + name + "/")
+        or call.args[0].startswith("tables/" + profiling.BASE + name + ".")
+        for call in client.get.call_args_list
+    )
+    client.call.assert_not_called()
+
+
+def test_unapproved_profile_source_fails_before_io():
+    with pytest.raises(ValueError, match="habilitada"):
+        profiling.source("", 1, "silver.profiles")
+
+
+def test_control_link_preserves_manual_descriptions_and_rejects_deleted_case():
+    from pe.axiz.pipelines.jobs.python.governance.results import trace
+
+    client = Mock()
+    case = dict(id="case", fullyQualifiedName="edep.case", description="Manual")
+    args = (client, case, "DQ6-01", "pre_commit", "accuracy")
+    with pytest.raises(ValueError, match="Trazabilidad"):
+        trace(*args, write=True)
+    case["description"] = "Resultados de DQ6-01 calculados por P11 en pre_commit"
+    with pytest.raises(ValueError, match="Trazabilidad"):
+        trace(*args, write=False)
+    client.patch.assert_not_called()
+    client.entity.side_effect = lambda *_: dict(
+        case, description=client.patch.call_args.args[2][1]["value"]
+    )
+    trace(*args, write=True)
+    assert client.patch.call_args.args[2][0]["op"] == "test"
+    case["description"] = client.patch.call_args.args[2][1]["value"]
+    assert "ops_reporting.quality_traceability" in case["description"]
+    trace(*args, write=False)
+    case["deleted"] = True
+    with pytest.raises(ValueError, match="Trazabilidad"):
+        trace(*args, write=False)

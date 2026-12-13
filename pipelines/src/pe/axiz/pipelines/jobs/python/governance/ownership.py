@@ -39,10 +39,10 @@ PRODUCTS = {
     ),
 }
 ASSETS = {
-    "PagosEDEP": "customers profiles cards payments authorizations fct_payments fct_authorizations dim_customer mart_daily_payment_metrics daily_payment_metrics payment_activity authorization_activity",
-    "Merchants": "merchants terminals dim_merchant mart_merchant_metrics merchant_performance merchant_directory",
+    "PagosEDEP": "customer_history customers profiles cards payments authorizations fct_payments fct_authorizations dim_customer mart_daily_payment_metrics daily_payment_metrics payment_activity authorization_activity",
+    "Merchants": "merchant_history merchants terminals dim_merchant mart_merchant_metrics merchant_performance merchant_directory",
     "Settlement": "settlements fct_settlements mart_reconciliation settlement_reconciliation",
-    "ReferenceData": "dim_date dim_currency fx_rates",
+    "ReferenceData": "dim_date dim_currency fx_rates entity_key_map",
     "Risk.Disputes": "disputes fct_disputes mart_risk_disputes dispute_metrics",
     "Risk.FraudRisk": "fraud_case_history fct_fraud_outcome",
     "Risk.MerchantRisk": "merchant_obligation_history fct_merchant_obligation",

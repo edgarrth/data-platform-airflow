@@ -43,7 +43,6 @@ def client():
 def delta_session():
     from pyspark.sql import SparkSession
 
-    key, secret, token = credentials()
     settings = {
         "spark.driver.host": os.getenv("EDEP_DRIVER_HOST", "airflow-worker"),
         "spark.driver.bindAddress": "0.0.0.0",
@@ -58,24 +57,27 @@ def delta_session():
         "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
         "spark.redaction.regex": "(?i)secret|password|token|access[.]?key|credential",
     }
-    settings.update(
-        {
-            "spark.hadoop.fs.s3a." + k: v
-            for k, v in {
-                "endpoint": "http://rustfs:9000",
-                "endpoint.region": "us-east-1",
-                "path.style.access": "true",
-                "connection.ssl.enabled": "false",
-                "aws.credentials.provider": "org.apache.hadoop.fs.s3a.TemporaryAWSCredentialsProvider",
-                "access.key": key,
-                "secret.key": secret,
-                "session.token": token,
-            }.items()
-        }
-    )
+    settings.update(storage_options())
     spark = SparkSession.builder.appName("edep-format-lab").config(map=settings).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
+
+
+def storage_options():
+    key, secret, token = credentials()
+    return {
+        "spark.hadoop.fs.s3a." + k: v
+        for k, v in {
+            "endpoint": "http://rustfs:9000",
+            "endpoint.region": "us-east-1",
+            "path.style.access": "true",
+            "connection.ssl.enabled": "false",
+            "aws.credentials.provider": "org.apache.hadoop.fs.s3a.TemporaryAWSCredentialsProvider",
+            "access.key": key,
+            "secret.key": secret,
+            "session.token": token,
+        }.items()
+    }
 
 
 def fingerprint(rows):
@@ -184,6 +186,9 @@ def lifecycle(spark, process, run, ref):
 
 
 def replay(spark, db, run):
+    from . import correlation, microbatch
+
+    events = []
     prefix = f"replay/{run.hex}/{uuid4().hex}"
     root = "s3a://format-lab/" + prefix
     windows = db.execute("""SELECT w.window_id,w.generation,w.dataset FROM control.stream_window w JOIN control.transport_outbox o USING(window_id)
@@ -192,12 +197,14 @@ def replay(spark, db, run):
         raise ValueError("No hay ventanas replay confirmadas")
     rows = []
     with closing(runtime.storage()) as source, closing(client()) as s3:
+        refs, streams = correlation.capture(db, source, s3, prefix)
         for key, generation, topic in windows:
             lines = []
             for record in records(
                 db, source, dict(window_id=str(key), generation=str(generation), dataset=topic)
             ):
                 event = json.loads(base64.b64decode(record["value"], validate=True))
+                events.append(microbatch.normalize(event))
                 row = (
                     event["transaction_id"],
                     Decimal(event["amount"]),
@@ -214,6 +221,12 @@ def replay(spark, db, run):
                 Body=("\n".join(lines) + "\n").encode(),
                 IfNoneMatch="*",
             )
+        s3.put_object(
+            Bucket="format-lab",
+            Key=prefix + "/state-input/events.json",
+            Body=("".join(json.dumps(event) + "\n" for event in events)).encode(),
+            IfNoneMatch="*",
+        )
     stream = (
         spark.readStream.schema(COLUMNS.replace("DECIMAL(18,2)", "STRING"))
         .json(root + "/input")
@@ -237,8 +250,13 @@ def replay(spark, db, run):
     output = spark.read.parquet(root + "/output").select(*FIELDS.split(","))
     if fingerprint(output.collect()) != fingerprint(rows):
         raise ValueError("Paridad de replay fallida")
-    return dict(windows=[str(row[0]) for row in windows]), dict(
-        path=root, rows=len(rows), checksum=fingerprint(rows), query_id=str(query.id)
+    return dict(windows=[str(row[0]) for row in windows], correlation=refs), dict(
+        correlation=correlation.execute(spark, root, streams),
+        path=root,
+        rows=len(rows),
+        checksum=fingerprint(rows),
+        query_id=str(query.id),
+        stateful=microbatch.execute(spark, root, events),
     )
 
 
@@ -260,7 +278,9 @@ def execute(process, run):
             (run, process),
         ).fetchone():
             return
-        spark = runtime.session("lab") if process == "P21" else delta_session()
+        spark = (
+            delta_session() if process == "P22" else runtime.session("lab", lab=process == "P13")
+        )
         start = time.monotonic()
         try:
             if process == "P13":

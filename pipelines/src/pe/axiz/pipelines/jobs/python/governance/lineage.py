@@ -13,6 +13,35 @@ def same(names):
 GRAIN = same("business_date merchant_id currency")
 DAILY = same("business_date currency")
 MAPPINGS = {
+    ("silver.customer_history", "silver.customers"): same(
+        "customer_id segment country source_version updated_at deleted valid_from valid_to is_current record_id"
+    ),
+    ("silver.merchant_history", "silver.merchants"): same(
+        "merchant_id name_synthetic mcc status source_version updated_at deleted valid_from valid_to is_current record_id"
+    ),
+    ("silver.profiles", "silver.entity_key_map"): {
+        "source_key": "business_id",
+        "canonical_key": "customer_ref",
+        "mapping_id": "business_id",
+    },
+    ("silver.terminals", "silver.entity_key_map"): {
+        "source_key": "terminal_id",
+        "canonical_key": "merchant_id",
+        "mapping_id": "terminal_id valid_from",
+        **same("valid_from valid_to"),
+    },
+    ("silver.customer_history", "silver.entity_key_map"): {
+        "source_key": "customer_id",
+        "canonical_key": "customer_id",
+        "mapping_id": "customer_id valid_from",
+        **same("valid_from valid_to"),
+    },
+    ("silver.merchant_history", "silver.entity_key_map"): {
+        "source_key": "merchant_id",
+        "canonical_key": "merchant_id",
+        "mapping_id": "merchant_id valid_from",
+        **same("valid_from valid_to"),
+    },
     ("silver.cards", "silver.authorizations"): same("card_id customer_id"),
     ("silver.merchants", "silver.authorizations"): same("merchant_id"),
     ("silver.authorizations", "silver.payments"): {
@@ -31,9 +60,9 @@ MAPPINGS = {
     ("silver.merchants", "gold.dim_merchant"): {
         **same("merchant_id name_synthetic mcc status valid_to is_current"),
         "merchant_key": "record_id",
-        "valid_from": "valid_from merchant_id source_version",
+        "valid_from": "valid_from",
     },
-    ("silver.payments", "gold.dim_merchant"): {"valid_from": "occurred_at"},
+    ("silver.fx_rates", "silver.payments"): same("business_date currency"),
     ("silver.authorizations", "gold.fct_authorizations"): {"business_date": "occurred_at"},
     ("silver.payments", "gold.fct_payments"): {},
     ("gold.dim_merchant", "gold.fct_payments"): {

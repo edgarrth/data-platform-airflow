@@ -1,6 +1,6 @@
 """Validación y compare-and-set de Gold. El receptor se fija dentro de la transacción."""
 
-from ..governance.gate import resolve, verified
+from ..governance.gate import resolve, revalidate, verified
 from .plans import digest
 
 
@@ -37,6 +37,7 @@ def validate(db, target, key):
 
 
 def activate(db, target, key):
+    revalidate(db, key)
     with target.transaction():
         target.execute("SELECT pg_advisory_xact_lock(hashtextextended('edep.gold.release',0))")
         start, end = validate(db, target, key)

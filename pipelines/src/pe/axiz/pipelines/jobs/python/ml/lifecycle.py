@@ -165,6 +165,16 @@ def monitor(db, process, stamp):
             result["evaluation_status"] = result["state"]
             result["state"] = performance(result, ref[0], meta["family"], POLICY)
             result.update(cohort)
+            coverage = db.execute(
+                """SELECT channel,count(*),count(*) FILTER(WHERE status='DISPUTED')
+                FROM ml_control.model_prediction_index WHERE candidate_id=%s AND decision_at<%s
+                GROUP BY channel""",
+                (key, decision(cutoff + timedelta(days=1))),
+            ).fetchall()
+            result["prediction_coverage"] = {
+                channel: dict(identities=n, disputed=d, excluded_ratio=d / n)
+                for channel, n, d in coverage
+            }
         else:
             raise ValueError("Proceso desconocido")
         result.update(

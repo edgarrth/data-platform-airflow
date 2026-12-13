@@ -51,6 +51,15 @@ def merge(spark, table, frame, field):
                  OR score IS NULL OR threshold IS NULL))"""
         ).take(1):
             raise ValueError("Predicción sin procedencia válida para su canal")
+    if table == "lake.silver.risk_predictions" and spark.catalog.tableExists(table):
+        for name, kind in (
+            ("model_sha256", "STRING"),
+            ("feature_snapshot_id", "STRING"),
+            ("threshold", "DOUBLE"),
+        ):
+            if name not in spark.table(table).columns:
+                spark.sql(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+        frame = frame.select(*spark.table(table).columns)
     frame.createOrReplaceTempView("risk_stage")
     spark.sql(
         f"CREATE TABLE IF NOT EXISTS {table} ({frame.schema.toDDL()}) USING iceberg TBLPROPERTIES ('format-version'='2')"
@@ -93,6 +102,8 @@ def reconcile(process, window):
         schema = f"""{field} STRING,revision BIGINT,payload_hash STRING,event_id STRING,transaction_id STRING,authorization_id STRING,
           merchant_id STRING,currency STRING,occurred_at STRING,emitted_at STRING,status STRING,signal_count BIGINT,amount DECIMAL(24,2),
           score DOUBLE,model_id STRING,model_version STRING,job STRING,generation BIGINT,topic STRING,partition_id INT,kafka_offset BIGINT,window_id STRING"""
+        if process == "M07":
+            schema += ",model_sha256 STRING,feature_snapshot_id STRING,threshold DOUBLE"
         spark = runtime.session(name)
         try:
             from pyspark.sql import functions as F
@@ -111,8 +122,8 @@ def reconcile(process, window):
             if process == "M07":
                 spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.gold_ml")
                 frozen = spark.sql(
-                    f"SELECT * FROM lake.silver.risk_predictions VERSION AS OF {snap} WHERE window_id='{UUID(str(window))}'"
-                )
+                    f"SELECT * FROM lake.silver.risk_predictions VERSION AS OF {snap}"
+                ).join(frame.select(field, "revision"), [field, "revision"], "left_semi")
                 gold = merge(
                     spark,
                     "lake.gold_ml.predictions",

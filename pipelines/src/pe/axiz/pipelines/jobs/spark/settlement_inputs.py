@@ -15,6 +15,7 @@ from pe.axiz.data_engineering.security.crypto.keysets import KeyProvider
 
 from ..python.ingestion.original import xlsx_integrity
 from ..python.processing import ledger
+from ..python.processing.conformance import latest, signed_money
 from ..python.processing.quality import Link, Reference
 from . import facts, sources
 from . import settlements_silver as job
@@ -87,9 +88,7 @@ def read_adjustments(s3, pubs):
                 if any(cell.data_type in ("f", "e") for cell in cells):
                     raise ValueError("Fórmula o error en ajustes")
                 item = dict(zip(header, [cell.value for cell in cells], strict=True))
-                item["amount"] = facts.amount(str(item["amount"]).lstrip("-")) * (
-                    -1 if str(item["amount"]).startswith("-") else 1
-                )
+                item["amount"] = signed_money(item)
                 date.fromisoformat(item["date"])
                 item["source_version"] = int(item["source_version"])
                 yield item
@@ -101,7 +100,7 @@ def process(spark, db, s3, inputs, plan, revision):
     pubs = inputs["publications"]
     payments = facts.read(spark, inputs, "payments").where("status='CAPTURED'")
     fees = list(read_fees(s3, pubs))
-    adjustments = facts.latest(read_adjustments(s3, pubs), "adjustment_id")
+    adjustments = latest(read_adjustments(s3, pubs), "adjustment_id")
     included = defaultdict(Decimal)
     for entry in adjustments:
         if entry["settlement_inclusion"] == "INCLUDED":
@@ -158,7 +157,7 @@ def process(spark, db, s3, inputs, plan, revision):
         if group in seen or group not in oracles:
             raise ValueError("Partición de liquidaciones no admitida")
         seen.add(group)
-        _, status, rows = ledger.check(
+        evaluation, status, rows = ledger.check(
             db,
             s3,
             ref["batch"],
@@ -175,6 +174,17 @@ def process(spark, db, s3, inputs, plan, revision):
         )
         if status != "APPROVED":
             raise ValueError("P11 bloqueado por calidad")
+        db.execute(
+            """INSERT INTO control.silver_quality_plan(silver_plan_id,batch_id,quality_plan_id)
+            VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
+            (plan, ref["batch"], evaluation),
+        )
+        if not db.execute(
+            """SELECT 1 FROM control.silver_quality_plan
+            WHERE silver_plan_id=%s AND batch_id=%s AND quality_plan_id=%s""",
+            (plan, ref["batch"], evaluation),
+        ).fetchone():
+            raise ValueError("Plan de calidad sustituido")
         records.extend(map(asdict, rows))
     if set(oracles) != seen:
         raise ValueError("Faltan archivos del corte de pagos")

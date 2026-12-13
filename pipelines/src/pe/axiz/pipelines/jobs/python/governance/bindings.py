@@ -7,6 +7,9 @@ from .ownership import assignment, ownership_changes, verify_assignment
 from .vocabulary import CLASSIFICATIONS, GLOSSARY, TERMS
 
 TABLE_TERMS = {
+    "customer_history": "Cliente",
+    "merchant_history": "Comercio",
+    "entity_key_map": "Correspondencia",
     "customers": "Cliente",
     "profiles": "Cliente",
     "cards": "Tarjeta",
@@ -49,6 +52,8 @@ LAYERS = {
     "semantic": "Semantic",
 }
 BY_TERM = {
+    "Correspondencia": "mapping_id source_key canonical_key",
+    "IngresoMensual": "monthly_income",
     "Cliente": "customer_id customer_ref segment",
     "Tarjeta": "card_id",
     "Comercio": "merchant_key merchant_id merchant_category mcc name_synthetic merchant_label",
@@ -72,6 +77,8 @@ BY_TERM = {
 }
 FIELDS = {field: term for term, names in BY_TERM.items() for field in names.split()}
 IDENTIFIERS = {
+    "source_key",
+    "canonical_key",
     "customer_id",
     "customer_ref",
     "card_id",

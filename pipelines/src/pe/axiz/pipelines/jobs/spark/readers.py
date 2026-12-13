@@ -10,7 +10,6 @@ from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
-import duckdb
 import requests
 
 from ..python.processing.plans import digest
@@ -97,6 +96,8 @@ def inspect(a, keys):
 
 
 def read(run, process):
+    import duckdb
+
     with runtime.control() as db:
         db.execute("SELECT pg_advisory_lock(hashtextextended(%s,0))", (str(run),))
         if db.execute(

@@ -17,6 +17,10 @@ def run(db, code, params):
             params["dataset"],
             params["run"],
         )
+    if code == "F01":
+        from .realtime import bundle
+
+        return bundle(db, params["candidate"])
     if code == "M05":
         return [validate(db, key) for key in params["candidates"]]
     if code == "M06":

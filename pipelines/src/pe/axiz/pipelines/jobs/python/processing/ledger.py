@@ -5,7 +5,7 @@ import json
 from contextlib import closing
 from dataclasses import asdict
 from io import BytesIO
-from uuid import uuid4, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from pe.axiz.data_engineering.security.crypto import Original, RawContext
 from psycopg.rows import dict_row
@@ -34,8 +34,15 @@ def receipt(conn, batch):
     return row
 
 
-def freeze(conn, row, catalog, variant, inputs, code_version, previous=None):
-    plan = uuid4()
+def freeze(conn, row, catalog, variant, inputs, code_version, previous=None, *, run_id=None):
+    plan = (
+        uuid5(
+            NAMESPACE_URL,
+            json.dumps(["p11", str(row["capture_id"]), variant, run_id, str(previous)]),
+        )
+        if run_id
+        else uuid4()
+    )
     rules = load_rules(catalog)
     refs = {
         "manifest": row["target_ref"],
@@ -45,12 +52,12 @@ def freeze(conn, row, catalog, variant, inputs, code_version, previous=None):
         "ciphertext_sha256": row["ciphertext_sha256"].hex(),
         "inputs": inputs,
     }
-    conn.execute(
+    inserted = conn.execute(
         """
         INSERT INTO control.quality_evaluation_plan(plan_id,case_id,variant,layer,candidate_id,
             batch_id,business_date,input_refs,rules_sha256,code_version,expected_rules,
             gate_policy,previous_plan_id)
-        VALUES (%s,'CRY-SFTP-01',%s,'SILVER',%s,%s,%s,%s,%s,%s,%s,'ALL_CRITICAL_AND_COVERAGE',%s)
+        VALUES (%s,'CRY-SFTP-01',%s,'SILVER',%s,%s,%s,%s,%s,%s,%s,'ALL_CRITICAL_AND_COVERAGE',%s) ON CONFLICT(plan_id) DO NOTHING
     """,
         (
             plan,
@@ -65,6 +72,13 @@ def freeze(conn, row, catalog, variant, inputs, code_version, previous=None):
             previous,
         ),
     )
+    if not inserted.rowcount:
+        existing = conn.execute(
+            "SELECT input_refs,expected_rules,code_version FROM control.quality_evaluation_plan WHERE plan_id=%s",
+            (plan,),
+        ).fetchone()
+        if existing != (refs, rules, code_version):
+            raise ValueError("Intento reutilizado con entradas o reglas diferentes")
     return plan, rules
 
 
@@ -98,10 +112,32 @@ def protected_rows(s3, row, provider, field_version, *, max_bytes):
 
 def persist(conn, plan, results, run_id, started, *, dag_id=None, task_id="evaluate"):
     with conn.transaction():
+        conn.execute(
+            "SELECT plan_id FROM control.quality_evaluation_plan WHERE plan_id=%s FOR UPDATE",
+            (plan,),
+        )
+        existing = conn.execute(
+            """SELECT evaluation_id,status,cause,total,evaluated,numerator,evidence,run_id
+            FROM control.quality_result WHERE plan_id=%s""",
+            (plan,),
+        ).fetchall()
+        saved = {row[0]: row[1:] for row in existing}
         for item in results:
             rule = item.rule
             result_id = uuid5(plan, json.dumps([rule[k] for k in ("id", "phase", "version")]))
             m = item.measure
+            if result_id in saved:
+                if saved[result_id] != (
+                    item.status,
+                    item.cause,
+                    m.total if m else None,
+                    m.evaluated if m else None,
+                    m.errors if m else None,
+                    m.details if m else {},
+                    run_id,
+                ):
+                    raise ValueError("Resultado distinto para la misma evaluación")
+                continue
             conn.execute(
                 """
                 INSERT INTO control.quality_result(evaluation_id,plan_id,rule_id,rule_version,dimension,
@@ -217,6 +253,7 @@ def check(
         {"reference_sha256": digest, "field_version": field_version},
         code_version,
         previous,
+        run_id=run_id,
     )
     started = conn.execute("SELECT clock_timestamp()").fetchone()[0]
     try:

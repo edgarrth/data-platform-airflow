@@ -86,7 +86,7 @@ def freeze(conn, dataset):
                 dict(window_id=str(window), generation=str(generation), dataset=topic)
                 for window, generation, _, _ in rows
             ]
-        inputs = dict(publications=publications, snapshots=snapshots, streams=streams, version=1)
+        inputs = dict(publications=publications, snapshots=snapshots, streams=streams, version=2)
         sha = digest(inputs)
         conn.execute(
             """INSERT INTO control.silver_plan(plan_id,dataset,inputs,input_hash) VALUES (%s,%s,%s,%s)
@@ -115,6 +115,8 @@ def submit(plan, *, gold=False, stage=False, operation=None):
         "P13",
         "P21",
         "P22",
+        "P24_ICEBERG",
+        "P24_DELTA",
         "P09",
         "P27",
         "P16",
@@ -133,13 +135,19 @@ def submit(plan, *, gold=False, stage=False, operation=None):
         env["EDEP_DRIVER_HOST"] = os.environ["EDEP_DRIVER_HOST"]
         env["PYTHONPATH"] = os.environ["EDEP_DRIVER_PATH"]
     jars = "/opt/edep/iceberg-spark.jar,/opt/edep/iceberg-aws.jar"
-    if operation in ("P13", "P22"):
+    if operation in ("P13", "P22", "P24_DELTA"):
         from pathlib import Path
 
         paths = sorted(Path("/opt/edep/delta").glob("*.jar"))
         if len(paths) != 4:
             raise ValueError("Classpath Delta incompleto")
-        jars = ",".join(map(str, paths))
+        if operation == "P13":
+            storage = [str(p) for p in paths if p.name.startswith(("bundle-", "hadoop-aws-"))]
+            if len(storage) != 2:
+                raise ValueError("Classpath S3A incompleto")
+            jars += "," + ",".join(storage)
+        else:
+            jars = ",".join(map(str, paths))
     subprocess.run(
         [
             "/opt/spark/bin/spark-submit",

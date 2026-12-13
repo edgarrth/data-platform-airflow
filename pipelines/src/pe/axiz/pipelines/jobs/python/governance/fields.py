@@ -44,6 +44,11 @@ COLUMNS = {
     "settlements": "settlement_id transaction_id gross_amount fee net_amount currency business_date beneficiary_account_ciphertext beneficiary_account_masked crypto_record_version crypto_profile_version crypto_contract_version crypto_keyset_ref crypto_keyset_version merchant_id fee_id included post net_expected net_current silver_revision",
     "terminals": "terminal_id merchant_id location_code source_version updated_at valid_from valid_to is_current record_id",
 }
+COLUMNS.update(
+    customer_history=COLUMNS["customers"] + " attribute_hash source_system monthly_income",
+    merchant_history=COLUMNS["merchants"] + " attribute_hash source_system",
+    entity_key_map="mapping_id source_system entity_type source_key canonical_key valid_from valid_to",
+)
 COLUMNS.update({name: HISTORY_COLUMNS for name in SILVER.values()})
 COLUMNS.update({name: HISTORY_COLUMNS + " label" for name in FACTS.values()})
 RISK_EDGES = [("silver." + SILVER[k], "gold." + v) for k, v in FACTS.items()]

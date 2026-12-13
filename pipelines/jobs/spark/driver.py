@@ -17,6 +17,11 @@ def main():
 
         lab(sys.argv[1], UUID(sys.argv[2]))
         return
+    if sys.argv[1] in ("P24_ICEBERG", "P24_DELTA"):
+        from pe.axiz.pipelines.jobs.spark.maintenance import execute as compact
+
+        compact(sys.argv[1], UUID(sys.argv[2]))
+        return
     if sys.argv[1] == "M07_BATCH":
         from pe.axiz.pipelines.jobs.spark.batch_scores import publish
 

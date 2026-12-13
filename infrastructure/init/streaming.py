@@ -13,7 +13,7 @@ from pe.axiz.pipelines.jobs.python.streaming.signals import ROUTES, fragments
 from psycopg.types.json import Jsonb
 
 from infrastructure.init.events import TOPICS
-from infrastructure.init.runtime import pg, secret
+from infrastructure.init.runtime import secret, stream_transaction
 from scripts.lakehouse import catalog
 
 INPUTS = [
@@ -159,9 +159,12 @@ def main():
             "topic", "to_json(struct(*),map('ignoreNullFields','false')) AS record"
         ).toLocalIterator():
             groups[row.topic].append(row.record)
-        with pg("platform_control", "stream_writer") as db:
+
+        def persist(db):
             for topic, records in groups.items():
                 commit(db, storage, generation, topic, records)
+
+        stream_transaction(persist)
         HEARTBEAT.touch()
 
     options = {
@@ -185,23 +188,24 @@ def main():
         .trigger(processingTime=os.getenv("STREAM_MICROBATCH_INTERVAL", "2 seconds"))
         .start()
     )
-    try:
-        with pg("platform_control", "stream_writer") as db:
-            while not query.awaitTermination(10):
-                expire(db, ttl)
-                db.execute(
-                    """INSERT INTO control.engine_heartbeat(engine,generation,details) VALUES ('spark',%s,%s)
+
+    def maintain(db):
+        expire(db, ttl)
+        db.execute(
+            """INSERT INTO control.engine_heartbeat(engine,generation,details) VALUES ('spark',%s,%s)
                     ON CONFLICT(engine) DO UPDATE SET last_seen=clock_timestamp(),generation=excluded.generation,details=excluded.details""",
-                    (generation, Jsonb({"query": str(query.id), "running": query.isActive})),
-                )
-                try:
-                    announce(db, producer)
-                except (RuntimeError, KafkaException, BufferError):
-                    print(
-                        "Aviso de ventana pendiente. Se reintentará en la próxima ronda", flush=True
-                    )
-                if not query.status["isTriggerActive"]:
-                    HEARTBEAT.touch()
+            (generation, Jsonb({"query": str(query.id), "running": query.isActive})),
+        )
+        try:
+            announce(db, producer)
+        except (RuntimeError, KafkaException, BufferError):
+            print("Aviso de ventana pendiente. Se reintentará en la próxima ronda", flush=True)
+
+    try:
+        while not query.awaitTermination(10):
+            stream_transaction(maintain)
+            if not query.status["isTriggerActive"]:
+                HEARTBEAT.touch()
     finally:
         spark.stop()
 

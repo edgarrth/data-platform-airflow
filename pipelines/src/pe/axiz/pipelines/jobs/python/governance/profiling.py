@@ -1,4 +1,4 @@
-"""Métricas agregadas de liquidaciones por snapshot Iceberg, sin muestras."""
+"""Métricas agregadas financieras por snapshot Iceberg, sin muestras."""
 
 import math
 from contextlib import closing
@@ -15,9 +15,19 @@ AMOUNTS = ("gross_amount", "fee", "net_amount")
 FIELDS = (*AMOUNTS, "business_date", "currency")
 
 
-def source(token, snap):
+PROFILES = {
+    TABLE: FIELDS,
+    "silver.payments": ("amount", "currency", "status", "business_date"),
+    "silver.authorizations": ("amount", "currency", "status"),
+}
+
+
+def source(token, snap, name=TABLE):
+    if name not in PROFILES:
+        raise ValueError("Tabla no habilitada para perfilado")
+    suffix = name.split(".")[1]
     response = requests.get(
-        POLARIS + "/v1/edep/namespaces/silver/tables/settlements",
+        POLARIS + f"/v1/edep/namespaces/silver/tables/{suffix}",
         headers={"Authorization": "Bearer " + token, "Polaris-Realm": "POLARIS"},
         timeout=15,
     )
@@ -27,21 +37,23 @@ def source(token, snap):
         type(snap) is not int
         or snap <= 0
         or meta["current-snapshot-id"] != snap
-        or meta["location"] != "s3://lakehouse/silver/settlements"
+        or meta["location"] != f"s3://lakehouse/silver/{suffix}"
     ):
-        raise ValueError("Snapshot inesperado de liquidaciones")
+        raise ValueError("Snapshot inesperado de " + name)
     version = next(s for s in meta["snapshots"] if s["snapshot-id"] == snap)
     if version["schema-id"] != meta["current-schema-id"]:
         raise ValueError("Esquema cambiado después del snapshot")
     return version["timestamp-ms"], int(version["summary"]["total-records"])
 
 
-def validate_columns(table):
+def validate_columns(table, name=TABLE):
     verify_table(table)
     fields = {col["name"]: col for col in table["columns"]}
-    for field in FIELDS:
+    for field in PROFILES[name]:
         col = fields[field]
-        kind = {"currency": "STRING", "business_date": "DATE"}.get(field, "DECIMAL")
+        kind = {"currency": "STRING", "business_date": "DATE", "status": "STRING"}.get(
+            field, "DECIMAL"
+        )
         tags = {t["tagFQN"] for t in col["tags"] if t["source"] == "Classification"}
         if (
             col["dataType"] != kind
@@ -51,11 +63,11 @@ def validate_columns(table):
             raise ValueError("Revisar clasificación antes de perfilar " + field)
 
 
-def aggregate(conn, relation, stamp, snap, rows, width):
-    metrics = ["count(*)", "max(business_date)"]
-    for field in FIELDS:
+def aggregate(conn, relation, stamp, snap, rows, width, name=TABLE):
+    metrics = ["count(*)", "max(business_date)" if "business_date" in PROFILES[name] else "NULL"]
+    for field in PROFILES[name]:
         metrics.extend([f"count({field})", f"count(distinct {field})"])
-        if field in AMOUNTS:
+        if field in (*AMOUNTS, "amount"):
             metrics.extend(
                 [f"min({field})", f"max({field})", f"quantile_cont({field},[0.25,0.5,0.75])"]
             )
@@ -72,7 +84,7 @@ def aggregate(conn, relation, stamp, snap, rows, width):
         lag = (datetime.fromtimestamp(stamp / 1000, UTC).date() - newest).days
         custom.append(dict(name="business_date_lag_days_at_commit_utc", value=lag))
     columns = []
-    for field in FIELDS:
+    for field in PROFILES[name]:
         count, distinct = next(data), next(data)
         col = dict(
             timestamp=stamp,
@@ -83,7 +95,7 @@ def aggregate(conn, relation, stamp, snap, rows, width):
         )
         if size:
             col["nullProportion"] = (size - count) / size
-        if field in AMOUNTS:
+        if field in (*AMOUNTS, "amount"):
             low, high, distribution = next(data), next(data), next(data)
             if count:
                 first, median, third = map(float, distribution)
@@ -101,14 +113,14 @@ def aggregate(conn, relation, stamp, snap, rows, width):
     )
 
 
-def compute(snap, width):
+def compute(snap, width, name=TABLE):
     import duckdb
 
     from ...spark.readers import token
     from ...spark.runtime import config
 
     bearer = token("duckdb_reader")
-    stamp, rows = source(bearer, snap)
+    stamp, rows = source(bearer, snap, name)
     credentials = config("profile_reader")
     with closing(
         duckdb.connect(
@@ -131,17 +143,17 @@ def compute(snap, width):
             f"ATTACH 'edep' AS lake (TYPE iceberg, ENDPOINT '{POLARIS}',SECRET polaris,ACCESS_DELEGATION_MODE 'none')"
         )
         result = aggregate(
-            conn, f"lake.silver.settlements AT (VERSION => {snap})", stamp, snap, rows, width
+            conn, f"lake.{name} AT (VERSION => {snap})", stamp, snap, rows, width, name
         )
-    if source(bearer, snap) != (stamp, rows):
+    if source(bearer, snap, name) != (stamp, rows):
         raise ValueError("El snapshot cambió durante el perfilado")
     return result
 
 
-def existing(client, table, expected):
+def existing(client, table, expected, fqn=FQN):
     stamp = expected["timestamp"]
     path = (
-        "tables/" + FQN + ("/tableProfile" if table else "." + expected["name"] + "/columnProfile")
+        "tables/" + fqn + ("/tableProfile" if table else "." + expected["name"] + "/columnProfile")
     )
     found = [
         item
@@ -168,34 +180,41 @@ def existing(client, table, expected):
     return True
 
 
-def publish(client, item, profile):
-    def visible():
-        statuses = [existing(client, True, profile["tableProfile"])]
-        statuses.extend(existing(client, False, col) for col in profile["columnProfile"])
-        return all(statuses)
+def visible(client, profile, fqn):
+    statuses = [existing(client, True, profile["tableProfile"], fqn)]
+    statuses.extend(existing(client, False, col, fqn) for col in profile["columnProfile"])
+    return all(statuses)
 
-    if visible():
+
+def publish(client, item, profile, fqn=FQN):
+    if visible(client, profile, fqn):
         return False
     client.call("PUT", "tables/" + item["id"] + "/tableProfile", profile)
-    if not visible():
+    if not visible(client, profile, fqn):
         raise ValueError("Perfil incompleto en OpenMetadata")
     return True
 
 
-def profile_settlements(db, client):
+def profile(db, client, name, *, write):
+    fqn = BASE + name
+
     def table():
-        item = client.entity("tables", FQN, fields="columns,tags,owners,domains,dataProducts")
-        validate_columns(item)
+        item = client.entity("tables", fqn, fields="columns,tags,owners,domains,dataProducts")
+        validate_columns(item, name)
         return item
 
     item = table()
-    snap = cuts(db)[TABLE]
-    profile = compute(snap, len(item["columns"]))
+    snap = cuts(db)[name]
+    metrics = compute(snap, len(item["columns"]), name)
     current = table()
     if (
         item["id"] != current["id"]
         or item["version"] != current["version"]
-        or snap != cuts(db)[TABLE]
+        or snap != cuts(db)[name]
     ):
         raise ValueError("Ficha o corte sustituidos durante el perfilado")
-    return publish(client, current, profile)
+    if write:
+        return publish(client, current, metrics, fqn)
+    if not visible(client, metrics, fqn):
+        raise ValueError("Perfil ausente en " + name)
+    return False

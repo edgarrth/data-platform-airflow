@@ -81,13 +81,13 @@ def tagged():
 
 def test_inventory_identity_and_vocabulary():
     names = list(inventory())
-    assert len(set(names)) == len(names) == 42
+    assert len(set(names)) == len(names) == 45
     assert set(TABLE_TERMS.values()) | set(BY_TERM) <= TERMS.keys()
     assert sum(len(names.split()) for names in BY_TERM.values()) == len(FIELDS)
     for key, term in TERMS.items():
         assert term.definition and term.synonym and key not in term.related
         assert set(term.related) <= TERMS.keys()
-    assert len(EDGES) == len(set(EDGES)) == 24
+    assert len(EDGES) == len(set(EDGES)) == 30
     assert {k.split(".")[1] for pair in EDGES for k in pair} <= TABLE_TERMS.keys()
 
 
@@ -225,7 +225,7 @@ def test_explicit_lineage_follows_actual_aliases_and_excludes_unrelated_names():
     assert not {"status", "source_version", "amount"} & spec.keys()
     spec = mapping("silver.payments", "silver.disputes", [])
     assert spec["captured"] == "amount" and "amount" not in spec
-    assert mapping("silver.payments", "gold.dim_merchant", []) == {"valid_from": "occurred_at"}
+    assert mapping("silver.merchants", "gold.dim_merchant", [])["valid_from"] == "valid_from"
 
 
 def test_semantic_fields_have_explicit_inputs_or_a_documented_literal():

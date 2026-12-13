@@ -1,10 +1,15 @@
 """Jobs operacionales F01. Sin modelo aprobado no se emiten scores ni alertas."""
 
 import argparse
+import bisect
+import gzip
 import hashlib
 import json
+import struct
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from pyflink.common import Configuration, Duration, Time, Types, WatermarkStrategy
 from pyflink.common.serialization import SimpleStringSchema
@@ -92,11 +97,92 @@ def encode(event, job, generation, topic, **details):
     return json.dumps(envelope, separators=(",", ":"), sort_keys=True)
 
 
+def calibrated(model, vector):
+    inputs = struct.unpack(f"<{len(vector)}f", struct.pack(f"<{len(vector)}f", *vector))
+    total = 0.0
+    for tree in model["trees"]:
+        node = tree[0]
+        while len(node) > 1:
+            column, threshold, left, right = node
+            node = tree[left if inputs[column] <= threshold else right]
+        total += node[0]
+    score = total / len(model["trees"])
+    xs, ys = model["calibration"]
+    i = bisect.bisect_right(xs, score)
+    if i == 0:
+        return ys[0]
+    if i == len(xs):
+        return ys[-1]
+    slope = (ys[i] - ys[i - 1]) / (xs[i] - xs[i - 1])
+    return ys[i - 1] + slope * (score - xs[i - 1])
+
+
+def prediction(event, release):
+    name = "transaction_fraud_detection"
+    key = event["transaction_id"]
+    when = event["occurred_at"]
+    base = dict(
+        model_id=name, decision_at=when, inference_channel="REALTIME", revision=1, score=None
+    )
+    if not release:
+        return dict(
+            base,
+            prediction_id=identity(name, key, when),
+            model_version=None,
+            artifact_sha256=None,
+            decision="PENDING_MODEL",
+            reason_code="NO_APPROVED_RELEASE",
+        )
+    instant = datetime.fromisoformat(when).astimezone(UTC)
+    base.update({k: v for k, v in release.items() if k not in ("model", "features")})
+    scenario = event.get("scenario_id") or "baseline"
+    base.update(
+        scenario_id=scenario,
+        prediction_id=identity(
+            "v1",
+            scenario,
+            "REALTIME",
+            "transaction",
+            key,
+            instant.isoformat(),
+            name,
+            base["model_version"],
+            base["feature_contract"],
+        ),
+    )
+    ref = release["features"].get(key)
+    if (
+        not ref
+        or scenario != "baseline"
+        or ref["day"] != instant.astimezone(ZoneInfo("America/Lima")).date().isoformat()
+    ):
+        return dict(base, decision="NOT_EVALUABLE", reason_code="MISSING_REFERENCE")
+    if any(
+        datetime.fromisoformat(ref[k]) > instant for k in ("available_at", "feature_event_time")
+    ):
+        return dict(base, decision="NOT_EVALUABLE", reason_code="FUTURE_REFERENCE")
+    score = calibrated(release["model"], ref["vector"])
+    base.update({k: ref[k] for k in ("feature_hash", "feature_event_time", "available_at")})
+    base.update(
+        score=score,
+        decision="REVIEW" if score >= base["threshold"] else "PASS",
+        reason_code="APPROVED_MODEL",
+    )
+    return base
+
+
 class Risk(KeyedProcessFunction):
-    def __init__(self, generation):
+    def __init__(self, generation, payload=None, sha=None):
         self.generation = generation
+        self.payload = payload
+        self.sha = sha
 
     def open(self, ctx):
+        self.release = None
+        if self.payload is not None:
+            if hashlib.sha256(self.payload).hexdigest() != self.sha:
+                raise ValueError("Versión de inferencia alterada")
+            self.release = json.loads(gzip.decompress(self.payload))
         self.recent = state(ctx, "velocity")
         self.seen = seen(ctx)
 
@@ -121,24 +207,17 @@ class Risk(KeyedProcessFunction):
             revision=1,
             signal_id=identity("velocity", event["event_id"]),
         )
-        yield encode(
-            event,
-            "fraud_risk_live",
-            self.generation,
-            "risk.predictions.v1",
-            prediction_id=identity(
-                "transaction_fraud_detection", event["transaction_id"], event["occurred_at"]
-            ),
-            model_id="transaction_fraud_detection",
-            revision=1,
-            decision_at=event["occurred_at"],
-            model_version=None,
-            artifact_sha256=None,
-            score=None,
-            decision="PENDING_MODEL",
-            reason_code="NO_APPROVED_RELEASE",
-            inference_channel="REALTIME",
-        )
+        result = prediction(event, self.release)
+        yield encode(event, "fraud_risk_live", self.generation, "risk.predictions.v1", **result)
+        if result["decision"] == "REVIEW":
+            yield encode(
+                event,
+                "fraud_risk_live",
+                self.generation,
+                "risk.alerts.v1",
+                signal_id=identity("alert", event["event_id"]),
+                **result,
+            )
 
 
 class Correlate(KeyedCoProcessFunction):
@@ -321,7 +400,16 @@ def main():
         "--job", choices=("fraud_risk_live", "payment_correlation_live"), required=True
     )
     parser.add_argument("--generation", type=int, required=True)
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--sha256")
     opts = parser.parse_args()
+    payload = opts.bundle.read_bytes() if opts.bundle else None
+    if payload is not None and (
+        opts.job != "fraud_risk_live"
+        or not payload
+        or hashlib.sha256(payload).hexdigest() != opts.sha256
+    ):
+        parser.error("Artefacto de inferencia inválido")
     if opts.generation < 1:
         parser.error("Generación no válida")
     config = Configuration()
@@ -343,7 +431,7 @@ def main():
     if job == "fraud_risk_live":
         events = payments.key_by(
             lambda value: json.loads(value)["card_id"], key_type=Types.STRING()
-        ).process(Risk(opts.generation), output_type=Types.STRING())
+        ).process(Risk(opts.generation, payload, opts.sha256), output_type=Types.STRING())
     else:
         auth = source(env, "authorizations.events.v1", job)
 

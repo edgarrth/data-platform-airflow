@@ -62,13 +62,13 @@ class Catalog:
 
 
 PROFILE_RULE = dict(
-    name="profile_silver_settlements",
+    name="profile_silver_finance",
     effect="allow",
     resources=["table"],
     operations=["EditDataProfile"],
     condition=(
         "matchAnyServiceName('edep_lake') && matchAnyTag('Layer.Silver') "
-        "&& matchAnyTag('EdepFinanzas.Liquidacion')"
+        "&& matchAnyTag('EdepFinanzas.Liquidacion','EdepFinanzas.Pago','EdepFinanzas.Autorizacion')"
     ),
 )
 

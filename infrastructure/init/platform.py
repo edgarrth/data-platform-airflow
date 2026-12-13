@@ -11,7 +11,7 @@ from psycopg import sql
 from infrastructure.init import events
 from infrastructure.init.crypto import provision
 from infrastructure.init.migrate import migrate
-from infrastructure.init.roles import PREVIEW_ROLES, ensure_preview_roles
+from infrastructure.init.roles import PREVIEW_ROLES, ensure_incident_roles, ensure_preview_roles
 from infrastructure.init.runtime import kafka, mongo, pg, secret
 from infrastructure.init.storage import empty_project, ensure_buckets
 from scripts.lakehouse import catalog
@@ -40,6 +40,7 @@ def role(db, name, credential=None, *, replication=False):
 
 def databases():
     with pg("postgres", "postgres", "pg_admin") as admin:
+        ensure_incident_roles(admin)
         ensure_preview_roles(admin, {name: secret(name) for name in PREVIEW_ROLES})
         for name, key in [
             ("openmetadata_user", "om_db"),
@@ -141,12 +142,14 @@ def grant(control):
         GRANT INSERT ON control.transport_claim_history TO ingest;
         GRANT SELECT,INSERT ON control.cdc_change,control.cdc_validation,control.component_observation TO ingest;
         GRANT SELECT,INSERT,UPDATE(status,closed_at) ON control.quality_evaluation_plan TO ingest;
-        GRANT SELECT,INSERT ON control.quality_result TO ingest;
+        GRANT SELECT,INSERT ON control.quality_result,control.silver_quality_plan TO ingest;
+        GRANT USAGE ON SCHEMA ops_reporting TO ingest;
+        GRANT SELECT ON ops_reporting.quality_coverage TO ingest;
         GRANT SELECT ON control.seed_manifest TO ingest;
         GRANT CONNECT ON DATABASE platform_control TO ml_validator;
         GRANT USAGE ON SCHEMA ml_control TO ingest,ml_validator;
         GRANT SELECT ON ALL TABLES IN SCHEMA ml_control TO ingest;
-        GRANT INSERT ON ml_control.batch_manifest,ml_control.batch_commit TO ingest;
+        GRANT INSERT ON ml_control.batch_manifest,ml_control.batch_commit,ml_control.prediction_delivery,ml_control.prediction_rejection TO ingest;
         GRANT SELECT ON ml_control.validation,ml_control.candidate,ml_control.active TO ml_validator;
         GRANT INSERT(approval_id,validation_id,reason,expected_generation) ON ml_control.approval TO ml_validator;
         GRANT INSERT ON ml_control.dataset,ml_control.candidate,ml_control.validation,
@@ -157,11 +160,11 @@ def grant(control):
         GRANT SELECT,INSERT ON control.operation_report,control.lab_experiment TO ingest;
         GRANT SELECT,INSERT,UPDATE(emitted_at) ON control.risk_publication TO ingest;
         GRANT SELECT,INSERT,UPDATE(state,acknowledged_at) ON control.delivery_registry TO ingest;
-        GRANT SELECT,INSERT ON control.catalog_evidence,control.release_delivery TO ingest;
+        GRANT SELECT,INSERT ON control.catalog_attestation,control.catalog_evidence,control.release_delivery TO ingest;
         GRANT SELECT,UPDATE(status,retry_count,next_retry_at,last_error) ON control.metadata_outbox TO ingest;
         GRANT SELECT,INSERT ON control.financial_reconciliation,control.gold_candidate TO ingest;
         GRANT UPDATE(snapshots,counts,verification,built_at) ON control.gold_candidate TO ingest;
-        GRANT SELECT,INSERT ON control.silver_plan,control.silver_commit TO ingest;
+        GRANT SELECT,INSERT ON control.silver_plan,control.silver_commit,control.silver_rejection TO ingest;
         GRANT UPDATE(emitted_at) ON control.silver_commit TO ingest;
         GRANT UPDATE(comparison,emitted_at) ON control.cdc_validation TO ingest;
         GRANT SELECT,UPDATE ON control.flink_job TO ingest;
@@ -324,7 +327,15 @@ def main():
                 "ml-artifacts/merchant_risk_scoring",
             ],
         ),
-        ("profile_reader", "profile_reader", ["lakehouse/silver/settlements"]),
+        (
+            "profile_reader",
+            "profile_reader",
+            [
+                "lakehouse/silver/settlements",
+                "lakehouse/silver/payments",
+                "lakehouse/silver/authorizations",
+            ],
+        ),
         ("lab_reader", "lab_reader", ["format-lab/runs", "lakehouse/lab"]),
         ("lab_storage", "lab", ["format-lab/runs", "format-lab/replay"]),
         ("stream_storage", "stream", ["bronze/stream"]),

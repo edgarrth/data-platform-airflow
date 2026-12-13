@@ -13,6 +13,18 @@ class Term:
 
 GLOSSARY = "EdepFinanzas"
 TERMS = {
+    "Correspondencia": Term(
+        "Correspondencia de claves",
+        "Key mapping",
+        "Equivalencia explícita entre una clave con sistema de origen y una entidad canónica durante un período.",
+        ("Cliente", "Comercio"),
+    ),
+    "IngresoMensual": Term(
+        "Ingreso mensual",
+        "Monthly income",
+        "Ingreso regular mensual sintético en PEN, excluidos los desembolsos crediticios. Un valor desconocido no equivale a cero.",
+        ("Cliente",),
+    ),
     "Cliente": Term(
         "Cliente",
         "Customer",
