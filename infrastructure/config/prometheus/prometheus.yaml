@@ -2,6 +2,11 @@ global:
   scrape_interval: 30s
   scrape_timeout: 8s
 scrape_configs:
+  - job_name: source-api
+    authorization:
+      credentials_file: /run/secrets/source_metrics
+    static_configs:
+      - targets: ['source-api:8000']
   - job_name: prometheus
     static_configs:
       - targets: ['localhost:9090']

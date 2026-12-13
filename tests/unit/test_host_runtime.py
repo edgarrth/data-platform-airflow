@@ -1,0 +1,217 @@
+from subprocess import CalledProcessError
+from unittest.mock import patch
+
+import pytest
+
+from scripts.host_network import JOBS, restrict, rules
+from scripts.isolated_compose import infra_ready
+from scripts.model_monitoring import summarize
+
+NODES = {
+    "prometheus": ["172.17.0.2"],
+    "spark-master": ["172.18.0.2"],
+    "spark-worker-1": ["172.18.0.3"],
+    "spark-worker-2": ["172.18.0.4"],
+}
+TABLE = "edep_" + "f" * 32
+
+
+def test_limits_to_three_ports_and_explicit_sources():
+    text = rules(TABLE, NODES)
+    assert "flush" not in text and "policy accept" in text
+    assert "ip saddr { 172.17.0.2 } tcp dport 8000 accept" in text
+    assert (
+        "ip saddr { 172.18.0.2, 172.18.0.3, 172.18.0.4 } tcp dport { 39001, 39002 } accept" in text
+    )
+    assert "tcp dport { 8000, 39001, 39002 } counter drop" in text
+
+
+@pytest.mark.parametrize("ip", ["", "127.0.0.1", "8.8.8.8", "172.18.0.2/16", "0.0.0.0/0"])
+def test_reject_wide_or_invalid_origins(ip):
+    with pytest.raises(ValueError):
+        rules(TABLE, {**NODES, "prometheus": [ip]})
+
+
+def test_cleanup_after_failed_verification(monkeypatch):
+    monkeypatch.setattr("scripts.host_network.listeners", lambda: set())
+    with (
+        patch("scripts.host_network.subprocess.run") as run,
+        patch(
+            "scripts.host_network.subprocess.check_output", side_effect=CalledProcessError(1, "nft")
+        ),
+        pytest.raises(CalledProcessError),
+        restrict(NODES),
+    ):
+        pytest.fail("No se debe iniciar el servidor")
+    args = run.call_args.args[0]
+    assert args[-4:-1] == ["delete", "table", "inet"]
+    assert args[-1] in run.call_args_list[1].kwargs["input"]
+
+
+def test_wait_for_initializers_and_healthy_services():
+    rows = [dict(Service=key, State="exited", ExitCode=0) for key in JOBS]
+    services = JOBS | {"postgres-platform"}
+    assert not infra_ready(rows, services)
+    rows.append(dict(Service="postgres-platform", State="running", Health="starting"))
+    assert not infra_ready(rows, services)
+    rows[-1]["Health"] = "healthy"
+    assert infra_ready(rows, services)
+    rows[0]["ExitCode"] = 1
+    assert not infra_ready(rows, services)
+
+
+def test_performance_is_not_drift():
+    rows = [
+        dict(model="credit", process=process, state=state)
+        for process, state in [("M09", "HEALTHY"), ("M08", "INSUFFICIENT_DATA"), ("M08", "HEALTHY")]
+    ]
+    assert len(summarize(rows)) == 3
+
+
+def test_cleanup_has_timeout_and_retries_down():
+    from subprocess import TimeoutExpired
+    from unittest.mock import Mock
+
+    from scripts.isolated_compose import cleanup_trial
+
+    stack = Mock()
+    stack.poll.return_value = None
+    stack.wait.side_effect = [TimeoutExpired("up", 100), 0]
+    invoke = Mock(side_effect=[CalledProcessError(1, "down"), "", "", "", ""])
+    project = "edep-test-" + "a" * 16
+    cleanup_trial(stack, ["docker", "compose", "-p", project], project, invoke)
+    stack.terminate.assert_called_once()
+    stack.kill.assert_called_once()
+    assert invoke.call_count == 5
+    assert all(project in c.args[0] for c in invoke.call_args_list[:2])
+    assert all(
+        "label=com.docker.compose.project=" + project in c.args[0]
+        for c in invoke.call_args_list[2:]
+    )
+
+
+def test_never_cleanup_development():
+    from unittest.mock import Mock
+
+    from scripts.isolated_compose import cleanup_trial
+
+    invoke = Mock()
+    with pytest.raises(ValueError):
+        cleanup_trial(Mock(), ["docker", "compose", "-p", "edep"], "edep", invoke)
+    invoke.assert_not_called()
+
+
+def test_firewall_retained_when_still_listening(monkeypatch):
+    from scripts.host_network import remove_table
+
+    monkeypatch.setattr("scripts.host_network.time.sleep", lambda delay: None)
+    monkeypatch.setattr("scripts.host_network.listeners", lambda: {39001})
+    with patch("scripts.host_network.subprocess.run") as run, pytest.raises(RuntimeError):
+        remove_table(TABLE)
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("sig", ["SIGINT", "SIGHUP", "SIGTERM"])
+def test_signal_cleanup_guard(sig):
+    import signal
+
+    from scripts.isolated_compose import trial_signals
+
+    failure = getattr(signal, sig)
+    before = signal.getsignal(failure)
+    with pytest.raises(SystemExit), trial_signals():
+        try:
+            signal.raise_signal(failure)
+        finally:
+            assert signal.getsignal(failure) == signal.SIG_IGN
+    assert signal.getsignal(failure) == before
+
+
+def test_read_fragmented_child_identity():
+    from scripts.host_process import read_info
+
+    with (
+        patch("scripts.host_process.select.select", return_value=([5], [], [])),
+        patch("scripts.host_process.os.read", side_effect=[b'{"child-', b'pid":101}', b""]),
+    ):
+        assert read_info(5) == {"child-pid": 101}
+
+
+def test_preserve_filter_when_recovery_fails(tmp_path):
+    from unittest.mock import Mock
+
+    from scripts.isolated_compose import stop_supervisor
+
+    dest = tmp_path / "evidence"
+    dest.mkdir()
+    marker = tmp_path / "artifacts/host/filter"
+    marker.parent.mkdir(parents=True)
+    marker.write_text(TABLE)
+    with (
+        patch("scripts.isolated_compose.recover", side_effect=RuntimeError),
+        pytest.raises(RuntimeError),
+    ):
+        stop_supervisor(Mock(), tmp_path, dest)
+    assert (dest / "filter").read_text() == TABLE
+
+
+def test_competing_start_cannot_recover_active_table(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from scripts import host_runtime as runtime
+
+    monkeypatch.setattr(runtime, "STATE", tmp_path)
+    path = tmp_path / "supervisor.lock"
+    with (
+        path.open("a") as first,
+        path.open("a") as second,
+        patch.object(runtime, "recover") as recover,
+    ):
+        assert runtime.exclusive(first)
+        with pytest.raises(RuntimeError, match="supervisor"):
+            runtime.supervise(second, SimpleNamespace(stop=False))
+        recover.assert_not_called()
+
+
+def test_stop_recovers_truncated_owner_only_under_lock(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from scripts import host_runtime as runtime
+
+    monkeypatch.setattr(runtime, "STATE", tmp_path)
+    monkeypatch.setattr(runtime, "listeners", lambda: set())
+    pid = tmp_path / "supervisor.pid"
+    pid.write_text('{"pid":')
+    with (tmp_path / "supervisor.lock").open("a") as lock:
+        runtime.supervise(lock, SimpleNamespace(stop=True))
+    assert not pid.exists()
+
+
+def test_stop_requires_actual_cleanup(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from scripts import host_runtime as runtime
+
+    monkeypatch.setattr(runtime, "STATE", tmp_path)
+    monkeypatch.setattr(runtime, "listeners", lambda: {8000})
+    with (
+        (tmp_path / "supervisor.lock").open("a") as lock,
+        pytest.raises(RuntimeError, match="limpieza"),
+    ):
+        runtime.supervise(lock, SimpleNamespace(stop=True))
+
+
+def test_isolated_child_registration_uses_uninterruptible_cleanup(monkeypatch, tmp_path):
+    from subprocess import TimeoutExpired
+    from unittest.mock import Mock
+
+    from scripts.isolated_compose import stop_supervisor
+
+    supervisor = Mock()
+    supervisor.poll.return_value = None
+    supervisor.wait.side_effect = [TimeoutExpired("supervisor", 180), -9]
+    with pytest.raises(RuntimeError, match="limpieza"):
+        stop_supervisor(supervisor, tmp_path, tmp_path)
+    supervisor.terminate.assert_called_once()
+    supervisor.kill.assert_called_once()
+    assert supervisor.wait.call_count == 2

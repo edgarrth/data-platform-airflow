@@ -253,6 +253,8 @@ def main():
             write(folder / "source" / role, secrets.token_hex(24))
     if not (folder / "runtime/om_publish").exists():
         write(folder / "runtime/om_publish", "Ed!6" + secrets.token_hex(20))
+    if not (folder / "runtime/source_metrics").exists():
+        write(folder / "runtime/source_metrics", secrets.token_hex(32), shared=True)
     if not env.exists():
         values = json.loads((folder / "identity").read_text())
         values.update(RUNTIME_UID=os.getuid(), RUNTIME_GID=os.getgid(), PRIVATE_ROOT=folder)

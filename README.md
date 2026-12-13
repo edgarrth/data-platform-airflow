@@ -2,11 +2,19 @@
 
 El proyecto implementa el [diseño técnico v2.13](.validation/definitions/diseno-tecnicov2.13.md) sobre datos financieros sintéticos. Airflow orquesta los procesos y el SDK Python reúne las reglas compartidas por tareas y pruebas.
 
+| Modalidad | Ejecución | Ejemplo |
+|---|---|---|
+| Batch | DAGs de Airflow con Python y Spark | Carga de liquidaciones, conciliación y publicación en Gold |
+| Microbatch | [Spark Structured Streaming](infrastructure/init/streaming.py) con `foreachBatch` | Ingesta de Kafka a Bronze, incluidos los cambios de PostgreSQL y MongoDB capturados por Debezium |
+| Streaming continuo | [Apache Flink](pipelines/jobs/flink/live.py) con estado y checkpoints | Correlación de pagos y cálculo de señales de riesgo |
+
+P12 (`payments_stream_supervision`) supervisa Spark y Flink. Spark intenta iniciar un microlote cada 2 segundos por defecto (`STREAM_MICROBATCH_INTERVAL`) y limita la lectura a 5.000 posiciones de Kafka por disparo. La frecuencia de disparo no garantiza una latencia de extremo a extremo. Las ventanas de publicación de Airflow se cierran por separado.
+
 **Laboratorio en verificación.** Compose levanta 30 servicios persistentes y seis inicializadores. Ver el [balance técnico](.validation/implementacion-v2.13/estado.md) y la [consulta de los 50 DAG](.validation/implementacion-v2.13/ejecuciones.md). La aceptación final exige ejecutar 209 AT y 72 FT en las dos modalidades del diseño.
 
 ## Arranque del laboratorio
 
-Preparar el entorno de desarrollo como se indica en «Comprobaciones locales». Se requiere Docker Engine con el complemento Compose, uv, OpenSSH y espacio para las imágenes, los paquetes y los datos. El primer arranque requiere red para obtener dependencias. El modo Compose es el que se ha ejecutado en conjunto.
+Preparar el entorno de desarrollo como se indica en «Comprobaciones locales». Se requiere Docker Engine con el complemento Compose, uv, OpenSSH y espacio para las imágenes, los paquetes y los datos. El primer arranque requiere red para obtener dependencias. El [estado de las verificaciones](.validation/implementacion-v2.13/estado.md) distingue el arranque y las pruebas funcionales de la aceptación completa.
 
 ```bash
 make bootstrap
@@ -162,6 +170,10 @@ El runtime de ML usa el [lock de paquetes con hashes](locks/requirements-ml.lock
 En Fedora WSL x86_64 con Conda, seleccionar con `JAVA_HOME` el JDK 17 que corresponderá a los ejecutores Spark. Ejecutar `make host-env` y `make preflight MODE=host`. Los seis archivos de [environments](environments) declaran el entorno base y los grupos de dependencias. El instalador usa [el lock de Conda](locks/conda-linux-64.lock), las versiones de Airflow resueltas con las restricciones identificadas en [su entrada](locks/requirements-airflow.in) y los hashes de los paquetes Python. Comprueba la instalación con `pip check` e importaciones en cada prefijo de `artifacts/conda/envs/edep-*`. Usar, por ejemplo, `conda run -p "$PWD/artifacts/conda/envs/edep-spark" python -c 'import pyspark; print(pyspark.__version__)'`.
 
 Esta preparación puede coexistir con Compose. La ejecución completa en host requiere detener antes la modalidad Compose, verificar el aislamiento de las interfaces del host y completar el arranque supervisado de aplicaciones. La prueba de instalación de Conda deja pendiente esa ejecución integral.
+
+Con Bubblewrap y nftables disponibles, `make test-host` comprueba las importaciones de los once procesos en sus entornos. Con el laboratorio de desarrollo detenido y usando un proyecto independiente, ejecutar `make start-host-infra` en una terminal y esperar a que la infraestructura esté disponible. En otra terminal, `make run-host` inicia las aplicaciones bajo supervisión. Mantener ambas abiertas. El supervisor instala una tabla temporal de nftables mediante root de WSL o sudo sin interacción. Sólo permite el acceso desde loopback y desde las direcciones de Prometheus al puerto 8000 y de Spark a los puertos 39001 y 39002. La tabla se retira al salir del supervisor. Los alias de red se montan en los procesos locales sin editar el archivo de hosts del sistema.
+
+Consultar `make status MODE=host` y `make routes MODE=host` antes de ejecutar `make demo MODE=host`. Para detener un entorno persistente, completar primero F01 y verificar los savepoints. Después ejecutar `make stop-host`. Conservar los registros privados en `artifacts/host/`. Con el entorno iniciado, `make test-host-spark` verifica dos particiones de 5.000 valores con devolución de resultados al driver local. El comando `make report-models` resume M08 y M09 por separado con los estados registrados por los modelos.
 
 ### Ejemplos HTTP del laboratorio
 
@@ -446,9 +458,9 @@ Tras modificar la matriz, regenerar la tabla con `.venv/bin/python -m scripts.ac
 2. Ejecutar `make verify-candidate`. En un directorio temporal se compara el paquete con las fuentes, se instala un entorno de desarrollo independiente, se ejecutan pruebas y se reconstruyen las tres wheels y las imágenes base. Las descargas en caché de JAR, extensiones y conectores se vuelven a verificar. Los informes de esta repetición quedan en `artifacts/reports/candidate/`.
 3. Ejecutar `make acceptance-status` para registrar los 562 resultados exigidos en JSON y JUnit bajo `artifacts/evidence/G6/`. El comando termina con error si no hay evidencia completa. Con el laboratorio en ejecución informa el bloqueo de aislamiento. Para contrastar resultados de otra ejecución utilizar `.venv/bin/python -m scripts.qualification --evidence RUTA` con subdirectorios `compose` y `host`. Cada JSON de caso identifica modalidad, criterio, SHA-256 del candidato y estado. Un resultado satisfactorio requiere las rutas relativas y hashes de sus pruebas.
 
-Para ensayar sólo el arranque en Compose, disponer de las imágenes locales construidas para el candidato y liberar los puertos del laboratorio. Cuando el laboratorio esté en uso, gestionar la parada autorizada de ambos trabajos mediante F01 con savepoint, verificar los objetos y conservar los volúmenes al ejecutar `make stop`. Ejecutar `make test-isolated-compose` desde la raíz. El ensayo extrae el ZIP verificado, genera credenciales y un proyecto temporal, arranca con volúmenes vacíos y guarda el resultado en `artifacts/evidence/G6/edep-test-*/`. Al finalizar retira los recursos de ese proyecto temporal. El ensayo valida el arranque con las imágenes locales, sin reconstruirlas desde el ZIP.
+Para ensayar el arranque de una sola modalidad, disponer de las imágenes locales construidas para el candidato y liberar los puertos del laboratorio. Cuando el laboratorio esté en uso, gestionar la parada autorizada de ambos trabajos mediante F01 con savepoint, verificar los objetos y conservar los volúmenes al ejecutar `make stop`. Ejecutar `make test-isolated-compose` o `make test-isolated-host` desde la raíz. En host también se verifica un cálculo distribuido mediante `make test-host-spark` cuando el supervisor está activo. El ensayo extrae el ZIP verificado, genera credenciales y un proyecto temporal, arranca con volúmenes vacíos y guarda el resultado en `artifacts/evidence/G6/edep-test-*/`. Al finalizar retira los recursos de ese proyecto temporal. El ensayo valida el arranque con las imágenes locales, sin reconstruirlas desde el ZIP.
 
-Para retomar el laboratorio, arrancar sus servicios y ejecutar las órdenes START autorizadas de F01 con la generación esperada. Confirmar las rutas de restauración y los nuevos checkpoints con `make report-recovery`. Repetir `make ready`, `make status` y `make test-naming` tras la recuperación. La suite de aceptación desde cero de `make validate-all` y la certificación de `make release` están pendientes.
+Para retomar el laboratorio, arrancar sus servicios y ejecutar las órdenes START autorizadas de F01 con la generación esperada. Confirmar las rutas de restauración y los nuevos checkpoints con `make report-recovery`. Repetir `make ready`, `make status` y `make test-naming` tras la recuperación. El controlador `make validate-all` requiere desarrollo detenido, las imágenes de `make bootstrap` y los entornos de `make host-env`. Reconstruye el candidato, comprueba las pruebas del paquete, ensaya Compose y host por separado con ingesta y conserva resultados en `artifacts/evidence/G6/suite-*/results/`. El controlador todavía tiene cobertura parcial. Los casos sin prueba quedan en `NOT_RUN` y el comando devuelve un código distinto de cero. La certificación de la versión sigue pendiente. El objetivo `make release` repite los ensayos, exige los 562 resultados y las evidencias de carga de ambas escalas. Se detiene sin publicar si alguna prueba está pendiente. El controlador aún no genera todas esas evidencias.
 
 ## Pendiente para cerrar G0
 

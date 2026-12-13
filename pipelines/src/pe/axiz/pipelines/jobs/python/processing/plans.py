@@ -124,11 +124,14 @@ def submit(plan, *, gold=False, stage=False, operation=None):
     env = {k: os.environ[k] for k in ("HOME", "JAVA_HOME", "SPARK_HOME", "PATH")}
     env.update(
         PYSPARK_PYTHON="/usr/local/bin/python3",
-        PYSPARK_DRIVER_PYTHON="/usr/local/bin/python3",
+        PYSPARK_DRIVER_PYTHON=os.getenv("PYSPARK_DRIVER_PYTHON", "/usr/local/bin/python3"),
         SPARK_SUBMIT_OPTS="-Duser.home=/tmp",
         HADOOP_USER_NAME="airflow",
         LANG="C.UTF-8",
     )
+    if "EDEP_DRIVER_HOST" in os.environ:
+        env["EDEP_DRIVER_HOST"] = os.environ["EDEP_DRIVER_HOST"]
+        env["PYTHONPATH"] = os.environ["EDEP_DRIVER_PATH"]
     jars = "/opt/edep/iceberg-spark.jar,/opt/edep/iceberg-aws.jar"
     if operation in ("P13", "P22"):
         from pathlib import Path
@@ -144,6 +147,18 @@ def submit(plan, *, gold=False, stage=False, operation=None):
             "spark://spark-master:7077",
             "--conf",
             "spark.jars.ivy=/tmp/ivy",
+            *(
+                [
+                    "--conf",
+                    "spark.driver.port=39001",
+                    "--conf",
+                    "spark.driver.blockManager.port=39002",
+                    "--conf",
+                    "spark.port.maxRetries=0",
+                ]
+                if "EDEP_DRIVER_HOST" in env
+                else []
+            ),
             "--jars",
             jars,
             "/opt/edep/jobs/spark/driver.py",

@@ -165,7 +165,7 @@ def main():
         HEARTBEAT.touch()
 
     options = {
-        "kafka.bootstrap.servers": "kafka:9092",
+        "kafka.bootstrap.servers": os.getenv("EDEP_KAFKA", "kafka:9092"),
         "kafka.security.protocol": "SASL_PLAINTEXT",
         "kafka.sasl.mechanism": "PLAIN",
         "kafka.sasl.jaas.config": 'org.apache.kafka.common.security.plain.PlainLoginModule required username="stream" password="'

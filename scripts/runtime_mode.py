@@ -1,55 +1,18 @@
 """Comprueba que el servicio inspeccionado corresponde a la modalidad elegida."""
 
 import argparse
-import subprocess
 
 import httpx
 
-from scripts.status import COMPOSE, inspect
+from scripts.status import inspect, inspect_host
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", required=True, choices=["compose", "host"])
     mode = parser.parse_args().mode
-    if mode == "compose":
-        inventory = inspect()
-        print(
-            len(inventory["running"]),
-            "servicios",
-            len(inventory["initializers"]),
-            "inicializadores",
-        )
-    else:
-        services = subprocess.check_output(
-            [
-                *COMPOSE,
-                "-f",
-                "infrastructure/compose.host.yaml",
-                "ps",
-                "--services",
-                "--status",
-                "running",
-            ],
-            text=True,
-        ).splitlines()
-        if any(
-            s.startswith("airflow-") or s in {"source-api", "event-producer", "spark-streaming"}
-            for s in services
-        ):
-            raise SystemExit(
-                "BLOCKED · Una instancia en contenedores ocupa los servicios de la modalidad host"
-            )
-        if not {
-            "postgres-platform",
-            "postgres-airflow",
-            "postgres-source",
-            "kafka",
-            "openmetadata-server",
-            "grafana",
-            "flink-taskmanager",
-        } <= set(services):
-            raise SystemExit("BLOCKED · Infraestructura de host incompleta")
+    inventory = inspect_host() if mode == "host" else inspect()
+    print(len(inventory["running"]), "servicios", len(inventory["initializers"]), "inicializadores")
     with httpx.Client(timeout=15, trust_env=False) as api:
         health = api.get("http://127.0.0.1:8080/api/v2/monitor/health").raise_for_status().json()
         for process in ("metadatabase", "scheduler", "dag_processor", "triggerer"):

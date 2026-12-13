@@ -186,16 +186,30 @@ start:
 	$(COMPOSE) up $(if $(filter 1,$(BUILD)),--build,--no-build)
 
 start-host-infra:
-	$(HOST_COMPOSE) up --no-build postgres-airflow redis postgres-platform postgres-source mongo-source sftp rustfs kafka kafka-connect polaris openmetadata-server spark-master spark-worker-1 spark-worker-2 flink-taskmanager grafana prometheus otel-collector cadvisor mailpit
+	$(HOST_COMPOSE) up --no-build postgres-airflow redis postgres-platform postgres-source mongo-source sftp rustfs kafka kafka-connect polaris openmetadata-server spark-master spark-worker-1 spark-worker-2 flink-taskmanager grafana prometheus otel-collector cadvisor mailpit openmetadata-search flink-jobmanager platform-init polaris-init openmetadata-migrate
+
+.PHONY: run-host stop-host test-host test-host-spark
+run-host:
+	$(PYTHON) -m scripts.host_runtime
+
+test-host:
+	$(PYTHON) -m scripts.host_runtime --probe
+
+test-host-spark:
+	$(PLATFORM_PYTHON) -m scripts.host_spark
+
+stop-host:
+	$(PYTHON) -m scripts.host_runtime --stop
+	$(HOST_COMPOSE) stop --timeout 30
 
 stop:
 	$(COMPOSE) stop --timeout 30
 
 status:
-	$(PYTHON) -m scripts.status
+	$(PYTHON) -m scripts.status --mode $(MODE)
 
 routes:
-	$(PYTHON) -m scripts.status --routes
+	$(PYTHON) -m scripts.status --mode $(MODE) --routes
 
 seed:
 	$(COMPOSE) run --rm --no-deps -e DATA_SCALE=$(SCALE) seed
@@ -327,3 +341,18 @@ test-isolated-compose:
 .PHONY: report-recovery
 report-recovery:
 	$(PLATFORM_PYTHON) -m scripts.recovery_report
+
+.PHONY: test-isolated-host report-models
+test-isolated-host:
+	$(PYTHON) -m scripts.isolated_compose --mode host
+
+report-models:
+	$(PYTHON) -m scripts.model_monitoring
+
+.PHONY: validate-all
+validate-all: candidate wheel
+	$(PYTHON) -m scripts.validate_all
+
+.PHONY: release
+release: candidate wheel
+	$(PYTHON) -m scripts.validate_all --release

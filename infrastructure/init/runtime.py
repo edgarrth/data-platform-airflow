@@ -28,7 +28,7 @@ def pg(database, user, credential=None):
 
 def kafka(name):
     return {
-        "bootstrap.servers": "kafka:9092",
+        "bootstrap.servers": os.getenv("EDEP_KAFKA", "kafka:9092"),
         "security.protocol": "SASL_PLAINTEXT",
         "sasl.mechanism": "PLAIN",
         "sasl.username": name,

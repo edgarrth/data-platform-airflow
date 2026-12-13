@@ -18,7 +18,8 @@ done
 if [[ -r "$keys/kafka_reader" ]]; then
     export AIRFLOW_CONN_KAFKA_PIPELINE
     AIRFLOW_CONN_KAFKA_PIPELINE=$(python -c 'import json,pathlib
-print(json.dumps(dict(conn_type="kafka",extra={"bootstrap.servers":"kafka:9092","group.id":"edep-airflow-p31","enable.auto.commit":False,"auto.offset.reset":"earliest","security.protocol":"SASL_PLAINTEXT","sasl.mechanism":"PLAIN","sasl.username":"reader","sasl.password":pathlib.Path("/run/secrets/kafka_reader").read_text()})))')
+import os
+print(json.dumps(dict(conn_type="kafka",extra={"bootstrap.servers":os.getenv("EDEP_KAFKA","kafka:9092"),"group.id":"edep-airflow-p31","enable.auto.commit":False,"auto.offset.reset":"earliest","security.protocol":"SASL_PLAINTEXT","sasl.mechanism":"PLAIN","sasl.username":"reader","sasl.password":pathlib.Path("/run/secrets/kafka_reader").read_text()})))')
 fi
 if [[ -r "$keys/mongo_poll" ]]; then
     export AIRFLOW_CONN_MONGO_SOURCE
@@ -32,6 +33,6 @@ if [[ "$1" == "init" ]]; then
     if ! airflow users list -o json | python -c 'import json,sys; sys.exit(not any(x["username"]=="observer" for x in json.load(sys.stdin)))'; then
         airflow users create --username observer --firstname Mesh --lastname Observer --role Viewer --email observer@lab.invalid --password "$(<"$keys/airflow_observer")"
     fi
-    exec /opt/edep/init/airflow-pools.sh
+    exec bash /opt/edep/init/airflow-pools.sh
 fi
 exec airflow "$@"

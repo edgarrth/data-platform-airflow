@@ -83,6 +83,26 @@ def verify_topics(client, resources):
                 raise ValueError("Fecha del broker sin confirmar en " + key.name)
 
 
+def wait_for_metadata(client, timeout=60):
+    """El ACK de CreateTopics puede preceder a la propagación de los líderes."""
+    deadline = time.monotonic() + timeout
+    while True:
+        metadata = client.list_topics(timeout=min(15, max(1, deadline - time.monotonic())))
+        pending = []
+        for name, count in TOPICS.items():
+            topic = metadata.topics.get(name)
+            if topic is None or topic.error or len(topic.partitions) < count:
+                pending.append(name)
+                continue
+            if any(p.leader < 0 for p in topic.partitions.values()):
+                pending.append(name)
+        if not pending:
+            return metadata
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Topics sin metadatos estables: " + ", ".join(pending))
+        time.sleep(1)
+
+
 def topics(config):
     client = AdminClient(config)
     requests = [
@@ -95,7 +115,7 @@ def topics(config):
         except KafkaException as error:
             if error.args[0].code() != KafkaError.TOPIC_ALREADY_EXISTS:
                 raise
-    metadata = client.list_topics(timeout=15)
+    metadata = wait_for_metadata(client)
     for name, n in TOPICS.items():
         partitions = metadata.topics[name].partitions
         if len(partitions) != n or any(len(p.replicas) != 1 for p in partitions.values()):

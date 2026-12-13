@@ -31,6 +31,8 @@ secrets:
     file: ${SOURCE_PRIVATE:?}/source_admin
   source_token:
     file: ${SOURCE_PRIVATE:?}/source_token
+  source_metrics:
+    file: ${PRIVATE_ROOT:?}/runtime/source_metrics
   preview_accounts:
     file: ${SOURCE_PRIVATE:?}/preview_accounts
   field_registry:
@@ -347,7 +349,8 @@ services:
     ports: ["127.0.0.1:8585:8585"]
   source-api:
     extends: {file: compose/sources.yaml, service: source-api}
-    networks: [source-net, data-net, ui-net]
+    networks: [source-net, data-net, ui-net, observability-net]
+    secrets: [source_metrics]
     depends_on:
       platform-init: {condition: service_completed_successfully}
   kafka-connect:
@@ -574,6 +577,7 @@ services:
   prometheus:
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     networks: [observability-net, ui-net]
+    secrets: [source_metrics]
     ports: ["127.0.0.1:9090:9090"]
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d", "--storage.tsdb.path=/prometheus"]
     volumes:

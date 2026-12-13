@@ -79,6 +79,10 @@ def inspect(mode: str) -> dict[str, object]:
         checks["conda"] = query("conda", "--version")
         if not checks["conda"]:
             issues.append("El modo host requiere Conda en PATH.")
+        checks["bubblewrap"] = query("bwrap", "--version")
+        checks["nft"] = query("/usr/sbin/nft", "--version")
+        if not checks["bubblewrap"] or not checks["nft"]:
+            issues.append("Se requieren Bubblewrap y nftables para el aislamiento del modo host.")
     if float(host.get("engine_memory_gib", host["memory_gib"])) < 22.5:
         warnings.append(
             "RAM inferior a la estimación inicial de 22,5 GiB más margen. Revisar WSL y medir el conjunto."

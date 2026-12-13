@@ -15,6 +15,7 @@ from infrastructure.init import connectors, grafana, start_jobs
 from infrastructure.init.runtime import DB, kafka, mongo, pg, secret
 from scripts.lakehouse import catalog
 
+MOUNTS = Path(os.getenv("EDEP_READY_ROOT", "/"))
 ROUTES = {
     "Airflow": 8080,
     "Origen y visor": 8000,
@@ -98,14 +99,14 @@ def probe():
     catalog.CATALOG = "http://polaris:8181/api/catalog"
     catalog.OAUTH = catalog.CATALOG + "/v1/oauth/tokens"
     catalog.MANAGEMENT = "http://polaris:8181/api/management/v1"
-    clients = catalog.provision_catalog(Path("/catalog"))
-    writer = Path("/spark/client.json")
+    clients = catalog.provision_catalog(MOUNTS / "catalog")
+    writer = MOUNTS / "spark/client.json"
     if not writer.exists():
         writer.write_text(json.dumps(clients["spark_writer"]))
     elif json.loads(writer.read_text()) != clients["spark_writer"]:
         raise RuntimeError("Identidad Spark inconsistente")
     for name in ("duckdb_reader", "pyiceberg_reader"):
-        path = Path("/spark") / (name + ".json")
+        path = MOUNTS / "spark" / (name + ".json")
         if not path.exists():
             path.write_text(json.dumps(clients[name]))
         elif json.loads(path.read_text()) != clients[name]:
@@ -162,7 +163,7 @@ def probe():
 def main():
     os.umask(0o077)
     result = probe()
-    target = Path("/reports/ready.json")
+    target = MOUNTS / "reports/ready.json"
     staged = target.with_suffix(".tmp")
     staged.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
     staged.replace(target)
