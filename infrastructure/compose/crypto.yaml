@@ -1,0 +1,20 @@
+# Fusionar con los servicios de ejecución. Los binds deben existir antes de Compose.
+x-raw: &raw
+  type: bind
+  source: ${CRYPTO_HOST_ROOT:?}/raw
+  target: /run/secrets/crypto/raw
+  read_only: true
+  bind: {create_host_path: false}
+x-field: &field
+  type: bind
+  source: ${CRYPTO_HOST_ROOT:?}/field
+  target: /run/secrets/crypto/field
+  read_only: true
+  bind: {create_host_path: false}
+services:
+  platform-init:
+    volumes: [*raw, *field]
+  airflow-worker:
+    volumes: [*raw, *field]
+  source-api:
+    volumes: [*field]

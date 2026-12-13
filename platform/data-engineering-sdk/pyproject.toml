@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools==78.1.1", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "axiz-data-engineering"
+version = "0.1.0"
+description = "Contratos y operaciones de la plataforma de datos Axiz"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+security = ["tink==1.16.1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["pe.axiz.data_engineering*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"pe.axiz.data_engineering" = ["py.typed"]

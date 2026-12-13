@@ -1,0 +1,11 @@
+# Herramientas directas de desarrollo para Python 3.12. Instalar desde locks/requirements-dev.lock.
+setuptools==78.1.1
+wheel==0.45.1
+mypy==1.18.1
+pytest==8.4.2
+ruff==0.13.0
+python-dotenv==1.1.1
+jsonschema==4.25.1
+PyYAML==6.0.2
+pyarrow==21.0.0
+duckdb==1.3.2

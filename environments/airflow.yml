@@ -1,0 +1,15 @@
+name: edep-airflow
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12.16
+  - pip=26.3.1
+  - pip:
+      - -r locks/requirements-airflow.lock
+      - -r locks/requirements-watcher.lock
+      - -r locks/requirements-tink.lock
+      - -r locks/requirements-events.lock
+      - -r locks/requirements-semantic.lock
+      - -r locks/requirements-excel.lock
+      - -r locks/requirements-object.lock

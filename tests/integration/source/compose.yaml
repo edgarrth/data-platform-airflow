@@ -1,0 +1,7 @@
+services:
+  postgres-source:
+    ports: ["127.0.0.1::5432"]
+    mem_limit: 384m
+networks:
+  source-net:
+    internal: false

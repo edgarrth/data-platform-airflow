@@ -1,0 +1,42 @@
+services:
+  source-api:
+    image: edep-source-api:0.1.0
+    pull_policy: never
+    user: "${RUNTIME_UID:?}:${RUNTIME_GID:?}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SOURCE_BIND: 0.0.0.0
+      SOURCE_FAULTS: ${SOURCE_FAULTS:-}
+    ports: ["127.0.0.1:8000:8000"]
+    volumes:
+      - type: bind
+        source: ${SOURCE_SEED_DIR:?}
+        target: /opt/source
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CRYPTO_HOST_ROOT:?}/field
+        target: /run/secrets/crypto/field
+        read_only: true
+        bind: {create_host_path: false}
+    secrets: [source_token, preview_accounts, field_registry, preview_reader, preview_audit_writer]
+    healthcheck:
+      test: ["CMD", "python", "-B", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/live',timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_interval: 2s
+      start_period: 10s
+secrets:
+  source_token:
+    file: ${SOURCE_PRIVATE:?}/source_token
+  preview_accounts:
+    file: ${SOURCE_PRIVATE:?}/preview_accounts
+  field_registry:
+    file: ${SOURCE_PRIVATE:?}/field_registry
+  preview_reader:
+    file: ${SOURCE_PRIVATE:?}/preview_reader
+  preview_audit_writer:
+    file: ${SOURCE_PRIVATE:?}/preview_audit_writer

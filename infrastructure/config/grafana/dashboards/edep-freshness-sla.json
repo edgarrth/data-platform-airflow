@@ -1,0 +1,93 @@
+{
+  "uid": "edep-freshness-sla",
+  "title": "Data Freshness & SLA",
+  "schemaVersion": 41,
+  "editable": true,
+  "timezone": "America/Lima",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "tags": [
+    "edep"
+  ],
+  "links": [
+    {
+      "title": "Airflow",
+      "type": "link",
+      "url": "http://127.0.0.1:8080",
+      "targetBlank": true
+    },
+    {
+      "title": "OpenMetadata",
+      "type": "link",
+      "url": "http://127.0.0.1:8585",
+      "targetBlank": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Última publicación",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT dataset,max(committed_at) AS ultima,extract(epoch from now()-max(committed_at)) AS edad_s FROM ops_reporting.freshness WHERE $__timeFilter(committed_at) GROUP BY dataset"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Ventanas pendientes",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT dataset,opened_at,record_count FROM ops_reporting.stream WHERE consumed_at IS NULL AND $__timeFilter(opened_at)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ]
+}

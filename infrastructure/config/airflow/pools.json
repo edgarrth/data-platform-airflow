@@ -1,0 +1,5 @@
+{
+  "control_plane": {"slots": 1, "description": "Sondeos y supervisión acotada", "include_deferred": false},
+  "light_io": {"slots": 2, "description": "Transferencias y extracciones ligeras", "include_deferred": false},
+  "heavy_compute": {"slots": 1, "description": "Cómputo intensivo de Spark, OM, DuckDB y ML", "include_deferred": false}
+}

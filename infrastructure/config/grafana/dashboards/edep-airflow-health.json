@@ -1,0 +1,93 @@
+{
+  "uid": "edep-airflow-health",
+  "title": "Airflow Health & Performance",
+  "schemaVersion": 41,
+  "editable": true,
+  "timezone": "America/Lima",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "tags": [
+    "edep"
+  ],
+  "links": [
+    {
+      "title": "Airflow",
+      "type": "link",
+      "url": "http://127.0.0.1:8080",
+      "targetBlank": true
+    },
+    {
+      "title": "OpenMetadata",
+      "type": "link",
+      "url": "http://127.0.0.1:8585",
+      "targetBlank": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Ejecuciones en curso",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT dag_id,started_at,status FROM ops_reporting.execution WHERE finished_at IS NULL AND $__timeFilter(started_at)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Fallos por DAG",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT dag_id,count(*) AS fallos FROM ops_reporting.execution WHERE status='FAILED' AND $__timeFilter(started_at) GROUP BY dag_id"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ]
+}

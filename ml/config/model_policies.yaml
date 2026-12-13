@@ -1,0 +1,7 @@
+{
+    "version":"1.0.0","min_observations":100,"min_class":20,"min_coverage":0.90,
+    "min_auc":0.70,"auc_drop_warning":0.05,"ap_margin":0.05,
+    "fraud_recall":0.60,"max_fpr":0.10,"psi_warning":0.10,"psi_critical":0.25,
+    "min_group":100,"max_tpr_gap":0.20,"max_latency_ms_per_row":20.0,
+    "max_age_days":14,"smoothing":0.000001,"candidate_thresholds":[0.02,0.05,0.10,0.15,0.20,0.30,0.40,0.50]
+}

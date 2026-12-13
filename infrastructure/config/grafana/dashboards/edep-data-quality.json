@@ -1,0 +1,155 @@
+{
+  "uid": "edep-data-quality",
+  "title": "Data Quality",
+  "schemaVersion": 41,
+  "editable": true,
+  "timezone": "America/Lima",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "tags": [
+    "edep"
+  ],
+  "links": [
+    {
+      "title": "Airflow",
+      "type": "link",
+      "url": "http://127.0.0.1:8080",
+      "targetBlank": true
+    },
+    {
+      "title": "OpenMetadata",
+      "type": "link",
+      "url": "http://127.0.0.1:8585",
+      "targetBlank": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Cobertura por dimensión",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT dimension,status,count(*) AS pruebas,sum(evaluated) AS evaluados,sum(total) AS universo FROM ops_reporting.quality WHERE $__timeFilter(created_at) GROUP BY dimension,status"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Resultados por regla",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT layer,rule_id,status,numerator,evaluated,total FROM ops_reporting.quality WHERE $__timeFilter(created_at) ORDER BY created_at DESC LIMIT 200"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Control de conciliación",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at,outcome,jsonb_array_length(results->'issues') AS diferencias FROM ops_reporting.reconciliation WHERE $__timeFilter(observed_at)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Verificación de gobierno",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT process,last_verified FROM ops_reporting.catalog WHERE $__timeFilter(last_verified)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ]
+}

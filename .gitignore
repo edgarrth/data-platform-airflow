@@ -1,0 +1,16 @@
+/.env
+/.env.*
+!/.env.example
+/.secrets/
+/artifacts/
+/.venv*/
+*.egg-info/
+build/
+dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+/infrastructure/requests/airflow/settlements-ingestion.json

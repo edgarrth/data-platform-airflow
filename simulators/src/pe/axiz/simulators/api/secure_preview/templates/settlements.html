@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Liquidaciones certificadas</title>
+  <script src="{{ base }}/assets/preview.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>Liquidaciones certificadas</h1>
+  {% if rows %}
+  <p>Versión activa <strong>{{ rows[0].release_id }}</strong></p>
+  <table data-token="{{ token }}" data-release="{{ rows[0].release_id }}" data-purpose="{{ purpose }}">
+    <caption>Referencias de beneficiarios protegidas</caption>
+    <thead><tr><th>Liquidación</th><th>Fecha</th><th>Moneda</th><th>Bruto</th><th>Comisión</th><th>Neto</th><th>Referencia</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <th scope="row">{{ row.settlement_id }}</th><td>{{ row.business_date }}</td>
+        <td>{{ row.currency }}</td><td>{{ row.gross_amount }}</td><td>{{ row.fee }}</td><td>{{ row.net_amount }}</td>
+        <td><span>{{ row.beneficiary_account_masked }}</span>
+        {% if reveal %}<button type="button" data-record="{{ row.settlement_id }}">Revelar referencia</button>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p role="status"></p>
+  {% if cursor %}<a href="{{ base }}?cursor={{ cursor }}&amp;limit={{ limit }}">Siguiente página</a>{% endif %}
+  {% else %}
+  <p>Aún no hay liquidaciones certificadas disponibles.</p>
+  {% endif %}
+</main>
+</body>
+</html>

@@ -1,0 +1,20 @@
+version: 1
+sources:
+  pg_source:
+    database: source
+    schema: payments
+    entities:
+      authorizations: {canonical: cdc, comparison: [full, incremental], key: authorization_id}
+      customers: {canonical: cdc, comparison: [full, incremental], key: customer_id}
+      merchants: {canonical: cdc, comparison: [full, incremental], key: merchant_id}
+      cards: {canonical: polling, key: card_id}
+      terminals: {canonical: polling, key: terminal_id}
+  mongo_source:
+    database: source_disputes
+    entities:
+      disputes: {canonical: cdc, comparison: [full, incremental, snapshot], key: _id}
+      investigations: {canonical: cdc, comparison: [full, incremental, snapshot], key: _id}
+  http_customer_fx:
+    entities:
+      customers: {canonical: polling, key: business_id}
+      fx-rates: {canonical: polling, key: business_id}

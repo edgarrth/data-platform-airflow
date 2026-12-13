@@ -1,0 +1,92 @@
+# Entorno temporal para verificar clientes de host contra los servicios reales.
+x-polaris: &polaris
+  environment:
+    POLARIS_PERSISTENCE_TYPE: relational-jdbc
+    POLARIS_PERSISTENCE_RELATIONAL_JDBC_DATABASE_TYPE: postgresql
+    QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres-platform:5432/polaris
+    QUARKUS_DATASOURCE_USERNAME: polaris
+    POLARIS_REALM_CONTEXT_REALMS: POLARIS
+    QUARKUS_OTEL_SDK_DISABLED: "true"
+    JAVA_OPTS_APPEND: -Xmx640m
+    AWS_REGION: us-east-1
+  entrypoint:
+    - /bin/sh
+    - -ec
+    - |
+      export QUARKUS_DATASOURCE_PASSWORD="$$(cat /run/secrets/jdbc)"
+      if [ -f /run/secrets/access ]; then
+        export AWS_ACCESS_KEY_ID="$$(cat /run/secrets/access)"
+        export AWS_SECRET_ACCESS_KEY="$$(cat /run/secrets/secret)"
+      fi
+      exec /opt/jboss/container/java/run/run-java.sh "$$@"
+    - polaris
+
+services:
+  postgres-platform:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin
+    secrets: [admin, jdbc]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./create-catalog-db.sh:/docker-entrypoint-initdb.d/polaris.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "polaris", "-U", "polaris"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+  rustfs:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    secrets: [access, secret]
+    environment:
+      RUSTFS_ACCESS_KEY_FILE: /run/secrets/access
+      RUSTFS_SECRET_KEY_FILE: /run/secrets/secret
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_REGION: us-east-1
+    ports: ["127.0.0.1:9000:9000"]
+    volumes: [objects:/data]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 35
+  polaris-init:
+    <<: *polaris
+    image: apache/polaris-admin-tool:1.9.1@sha256:813fddcd6e335e31e754d50fd47c3a3fb3e7fbbd20f015556a45990152c57e56
+    command: ["bootstrap", "--credentials-file=/run/secrets/realm.json"]
+    secrets: [jdbc, realm.json]
+    depends_on:
+      postgres-platform:
+        condition: service_healthy
+  polaris:
+    <<: *polaris
+    image: apache/polaris:1.9.1@sha256:f2a9a03f4e6ef40045c629bbd0d83d404f638e5900759438f5f4b6711a93d61c
+    command: []
+    secrets: [jdbc, access, secret]
+    ports: ["127.0.0.1:8181:8181"]
+    depends_on:
+      polaris-init:
+        condition: service_completed_successfully
+      rustfs:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8182/q/health/ready"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+secrets:
+  admin:
+    file: ${G0_KEYS:?}/admin
+  jdbc:
+    file: ${G0_KEYS:?}/jdbc
+  access:
+    file: ${G0_KEYS:?}/access
+  secret:
+    file: ${G0_KEYS:?}/secret
+  realm.json:
+    file: ${G0_KEYS:?}/realm.json
+volumes:
+  postgres:
+  objects:

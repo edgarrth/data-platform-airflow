@@ -1,0 +1,30 @@
+name: settlements
+version: 2
+owner: payments_data
+source: sftp_settlements
+classification: confidential_synthetic
+format: csv
+encoding: utf-8
+business_key: [settlement_id]
+partition_by: [business_date]
+fields:
+  - {name: settlement_id, type: string, nullable: false}
+  - {name: transaction_id, type: string, nullable: false}
+  - {name: gross_amount, type: 'decimal(18,2)', nullable: false}
+  - {name: fee, type: 'decimal(18,2)', nullable: false}
+  - {name: net_amount, type: 'decimal(18,2)', nullable: false}
+  - {name: currency, type: string, nullable: false}
+  - {name: business_date, type: date, nullable: false}
+  - {name: beneficiary_account_ref, type: string, nullable: false, sensitivity: confidential_synthetic}
+protection:
+  case_id: CRY-SFTP-01
+  raw_profile: AES256_GCM_HKDF_1MB
+  raw_keyset_ref: settlements_raw
+  field_profile: AES256_GCM
+  field_keyset_ref: settlements_field
+  protected_fields: [beneficiary_account_ref]
+  preview_policy: settlements_authorized_preview
+quality:
+  critical: [schema_valid, unique_settlement_id, gross_amount_nonnegative, currency_valid]
+  max_invalid_ratio: 0.01
+  max_unexplained_reconciliation_delta: 0.00

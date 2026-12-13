@@ -1,0 +1,2 @@
+confluent-kafka>=2.8,<3
+pymongo>=4.12,<5

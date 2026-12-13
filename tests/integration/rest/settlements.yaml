@@ -1,0 +1,31 @@
+services:
+  # En este ensayo sólo el Asset puede iniciar P01. El cron híbrido podría
+  # recuperar el archivo antes de que se procese el evento.
+  airflow-dag-processor:
+    environment:
+      SFTP_ROUTE_POLICY: event
+  airflow-scheduler:
+    environment:
+      SFTP_ROUTE_POLICY: event
+  airflow-api-server:
+    environment:
+      SFTP_ROUTE_POLICY: event
+  airflow-worker:
+    user: "${RUNTIME_UID:?}:0"
+    # El entrypoint oficial registra el UID del propietario de las claves en passwd.
+    entrypoint: ["/usr/bin/dumb-init", "--", "/entrypoint", "bash", "/opt/edep/rest.sh"]
+    env_file: ../../../.env.example
+    environment:
+      CRYPTO_RAW_DIR: /run/secrets/crypto/raw
+      SFTP_ROUTES: /opt/edep/config/sftp/ingestion.yaml
+      SFTP_ROUTE_POLICY: event
+      HOME: /home/airflow
+      CONNECTION_CHECK_MAX_COUNT: "0"
+    volumes:
+      - ${CRYPTO_HOST_ROOT:?}/raw:/run/secrets/crypto/raw:ro
+    secrets: [SFTP_SETTLEMENTS, collector_key]
+secrets:
+  SFTP_SETTLEMENTS:
+    file: ${G0_KEYS:?}/SFTP_SETTLEMENTS
+  collector_key:
+    file: ${SOURCE_PRIVATE:?}/collector

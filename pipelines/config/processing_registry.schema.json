@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "transport_window",
+    "dags"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "transport_window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_seconds",
+        "max_records"
+      ],
+      "properties": {
+        "max_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_records": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "dags": {
+      "type": "array",
+      "minItems": 50,
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "dag_id",
+          "purpose",
+          "mesh",
+          "processing_mode",
+          "engine",
+          "trigger_type",
+          "layer",
+          "domain"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(?:P(?:0[1-9]|[12][0-9]|3[01])|C0[12]|G0[1-4]|F0[12]|O01|M(?:0[1-9]|10))$"
+          },
+          "dag_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]+$"
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mesh": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "mesh_gold",
+                "mesh_governance",
+                "mesh_ingestion",
+                "mesh_lakehouse",
+                "mesh_ml",
+                "mesh_operations",
+                "mesh_semantic",
+                "mesh_silver",
+                "mesh_streaming"
+              ]
+            }
+          },
+          "processing_mode": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "analytical-sql",
+                "batch",
+                "benchmark",
+                "control",
+                "incremental-batch",
+                "maintenance",
+                "microbatch",
+                "realtime",
+                "streaming"
+              ]
+            }
+          },
+          "engine": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "debezium",
+                "duckdb",
+                "flink",
+                "kafka",
+                "kafka-connect",
+                "openmetadata",
+                "postgresql",
+                "pyiceberg",
+                "python",
+                "spark"
+              ]
+            }
+          },
+          "trigger_type": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "asset",
+                "asset-or-cron",
+                "backfill",
+                "cron",
+                "kafka-event",
+                "manual"
+              ]
+            }
+          },
+          "layer": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "bronze",
+                "cross-layer",
+                "gold",
+                "lab",
+                "semantic",
+                "silver"
+              ]
+            }
+          },
+          "domain": {
+            "enum": [
+              "governance",
+              "operations",
+              "payments",
+              "reference-data",
+              "risk",
+              "settlement"
+            ]
+          },
+          "source_system": {
+            "type": "array",
+            "uniqueItems": true,
+            "minItems": 1,
+            "items": {
+              "enum": [
+                "kafka",
+                "mongodb",
+                "postgresql",
+                "rest",
+                "sftp"
+              ]
+            }
+          },
+          "capture_method": {
+            "type": "array",
+            "uniqueItems": true,
+            "minItems": 1,
+            "items": {
+              "enum": [
+                "cdc",
+                "full",
+                "incremental-timestamp",
+                "kafka",
+                "rest-paged",
+                "sftp-poll"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

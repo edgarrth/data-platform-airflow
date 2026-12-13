@@ -1,0 +1,26 @@
+version: 1
+routes:
+  settlements:
+    source_id: sftp_settlements
+    directory: /inbound
+    pattern: '^settlements_(?P<day>[0-9]{8})_[a-zA-Z0-9-]{1,48}\.csv$'
+    contract_version: '2'
+    dataset: settlements
+    protection: CRY-SFTP-01
+    policy: hybrid
+  fees:
+    source_id: sftp_settlements
+    directory: /inbound
+    pattern: '^fees_(?P<day>[0-9]{8})_[a-zA-Z0-9-]{1,48}\.(csv|json)$'
+    contract_version: '1'
+    dataset: fees
+    protection: original
+    policy: hybrid
+  adjustments:
+    source_id: sftp_settlements
+    directory: /inbound
+    pattern: '^adjustments_(?P<day>[0-9]{8})_[a-zA-Z0-9-]{1,48}\.xlsx$'
+    contract_version: '1'
+    dataset: adjustments
+    protection: original
+    policy: hybrid

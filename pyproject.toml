@@ -1,0 +1,27 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["simulators/src", "pipelines/src"]
+addopts = "--strict-config --strict-markers --import-mode=importlib -ra"
+markers = ["integration: usa motores o servicios reales"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = [".validation", ".venv-*", "artifacts"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "DTZ", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = "platform/data-engineering-sdk/src"
+warn_unreachable = true
+files = ["platform/data-engineering-sdk/src"]
+
+# Tink se instala sólo en los runtimes autorizados y no distribuye py.typed.
+[[tool.mypy.overrides]]
+module = ["tink", "tink.*"]
+ignore_missing_imports = true

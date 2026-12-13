@@ -1,0 +1,155 @@
+{
+  "uid": "edep-spark-lakehouse",
+  "title": "Spark & Lakehouse",
+  "schemaVersion": 41,
+  "editable": true,
+  "timezone": "America/Lima",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "tags": [
+    "edep"
+  ],
+  "links": [
+    {
+      "title": "Airflow",
+      "type": "link",
+      "url": "http://127.0.0.1:8080",
+      "targetBlank": true
+    },
+    {
+      "title": "OpenMetadata",
+      "type": "link",
+      "url": "http://127.0.0.1:8585",
+      "targetBlank": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Publicaciones por destino",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT target_type,status,count(*) AS publicaciones FROM ops_reporting.freshness WHERE $__timeFilter(committed_at) GROUP BY target_type,status"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Ingesta Spark por ventana",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT dataset,opened_at,record_count,reason FROM ops_reporting.stream WHERE $__timeFilter(opened_at) ORDER BY opened_at DESC LIMIT 100"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Versiones Silver",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT committed_at,dataset,revision,counts::text FROM ops_reporting.silver WHERE $__timeFilter(committed_at) ORDER BY 1 DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Experimentos de formatos",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT finished_at,process,experiment,result::text FROM ops_reporting.experiments WHERE $__timeFilter(finished_at) ORDER BY 1 DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ]
+}

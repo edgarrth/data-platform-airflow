@@ -1,0 +1,46 @@
+# Sólo para Fedora WSL. Los listeners internos conservan sus nombres de servicio.
+services:
+  postgres-platform:
+    networks: [ui-net]
+    ports: ["127.0.0.1:15432:5432"]
+  postgres-airflow:
+    networks: [ui-net]
+    ports: ["127.0.0.1:15433:5432"]
+  postgres-source:
+    networks: [ui-net]
+    ports: ["127.0.0.1:15434:5432"]
+  mongo-source:
+    networks: [ui-net]
+    ports: ["127.0.0.1:27017:27017"]
+  redis:
+    networks: [ui-net]
+    ports: ["127.0.0.1:16379:6379"]
+  kafka:
+    networks: [ui-net]
+    ports: ["127.0.0.1:19092:19092"]
+    environment:
+      KAFKA_LISTENERS: "BROKER://:9092,CONTROLLER://127.0.0.1:9093,HOST://:19092"
+      KAFKA_ADVERTISED_LISTENERS: "BROKER://kafka:9092,HOST://127.0.0.1:19092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "BROKER:SASL_PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:SASL_PLAINTEXT"
+  kafka-connect:
+    networks: [ui-net]
+    ports: ["127.0.0.1:8083:8083"]
+  rustfs:
+    networks: [ui-net]
+    ports: ["127.0.0.1:9000:9000"]
+  polaris:
+    networks: [ui-net]
+    ports: ["127.0.0.1:8181:8181"]
+  spark-master:
+    networks: [ui-net]
+    ports: ["127.0.0.1:7077:7077"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  spark-worker-1:
+    networks: [ui-net]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  spark-worker-2:
+    networks: [ui-net]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  otel-collector:
+    networks: [ui-net]
+    ports: ["127.0.0.1:4317:4317", "127.0.0.1:4318:4318"]

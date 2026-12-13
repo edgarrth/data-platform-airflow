@@ -1,0 +1,29 @@
+x-rest: &rest
+  image: edep-rest-airflow:3.4.1
+services:
+  airflow-init:
+    <<: *rest
+  airflow-api-server:
+    <<: *rest
+    secrets: !override [application, broker, jwt, fernet, api]
+  airflow-dag-processor:
+    <<: *rest
+  airflow-scheduler:
+    <<: *rest
+  airflow-triggerer:
+    <<: *rest
+  airflow-worker:
+    <<: *rest
+    networks: [default, platform]
+    secrets: !override [application, broker, jwt, fernet, api, HTTP_CUSTOMER_FX, PG_PLATFORM_CONTROL, OBJECT_STORAGE]
+networks:
+  platform:
+    external: true
+    name: ${G0_NETWORK:?}
+secrets:
+  HTTP_CUSTOMER_FX:
+    file: ${G0_KEYS:?}/HTTP_CUSTOMER_FX
+  PG_PLATFORM_CONTROL:
+    file: ${G0_KEYS:?}/PG_PLATFORM_CONTROL
+  OBJECT_STORAGE:
+    file: ${G0_KEYS:?}/OBJECT_STORAGE

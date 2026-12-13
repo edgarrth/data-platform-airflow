@@ -1,0 +1,49 @@
+# Sondas técnicas aisladas, sin arrancar el scheduler, el API HTTP ni los DAGs.
+x-probe: &probe
+  image: python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+  user: "${G0_UID:?}:${G0_GID:?}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    PYTHONPATH: /opt/deps:/opt/app
+  entrypoint: ["python", "-B", "/opt/probe.py"]
+  volumes:
+    - ${G0_DEPS:?}:/opt/deps:ro
+    - ./probe.py:/opt/probe.py:ro
+
+services:
+  postgres-platform:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin
+    secrets: [admin]
+    mem_limit: 384m
+    ports: ["127.0.0.1::5432"]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+  platform-init:
+    <<: *probe
+    secrets: [initializer]
+    volumes:
+      - ${G0_DEPS:?}:/opt/deps:ro
+      - ./probe.py:/opt/probe.py:ro
+      - ../../../infrastructure/init:/opt/app/infrastructure/init:ro
+  airflow-worker:
+    <<: *probe
+    network_mode: none
+  source-api:
+    <<: *probe
+    network_mode: none
+secrets:
+  admin:
+    file: ${G0_PRIVATE:?}/admin
+  initializer:
+    file: ${G0_PRIVATE:?}/initializer
+volumes:
+  postgres:

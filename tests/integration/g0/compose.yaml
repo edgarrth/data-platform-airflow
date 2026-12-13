@@ -1,0 +1,97 @@
+# Infraestructura efímera de la prueba técnica. Nunca se carga desde la plataforma.
+x-airflow: &airflow
+  image: edep-g0-airflow:3.4.1
+  pull_policy: never
+  environment:
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__API__WORKERS: "1"
+    AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: "1"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+  secrets: [application, broker, jwt, fernet, api]
+
+services:
+  airflow-init:
+    <<: *airflow
+    command: ["init"]
+  airflow-api-server:
+    <<: *airflow
+    command: ["api-server"]
+    secrets: [application, broker, jwt, fernet, api, sftp_connection]
+  airflow-scheduler:
+    <<: *airflow
+    command: ["scheduler"]
+  airflow-dag-processor:
+    <<: *airflow
+    command: ["dag-processor"]
+  airflow-triggerer:
+    <<: *airflow
+    command: ["triggerer"]
+  airflow-worker:
+    <<: *airflow
+    image: edep-g0-worker:3.4.1
+    command: ["celery", "worker", "--queues", "control,default,file_transfer,ingestion,python,maintenance,spark,metadata,analytics"]
+    secrets: [application, broker, jwt, fernet, api, reader_key]
+  postgres-airflow:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin
+      POSTGRES_DB: airflow
+    secrets: [admin, application]
+    volumes:
+      - ./create-role.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "airflow", "-U", "airflow"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "/run/secrets/cache"]
+    secrets: [cache]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q NOAUTH"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  sftp:
+    image: lscr.io/linuxserver/openssh-server:version-10.2_p1-r0@sha256:67d4c3a1402179a6579aa217a38b52ced557eb8a0c17a8e32fe986a4549fdee4
+    environment:
+      PUBLIC_KEY_FILE: /run/secrets/reader
+      USER_NAME: reader
+      PASSWORD_ACCESS: "false"
+      SUDO_ACCESS: "false"
+    secrets: [reader]
+    volumes:
+      - ../../../artifacts/fixtures/g0/parallel.bin:/g0/parallel.bin:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /config/ssh_host_keys/ssh_host_ed25519_key.pub && nc -z 127.0.0.1 2222"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+secrets:
+  admin:
+    file: ${G0_KEYS:?}/admin
+  application:
+    file: ${G0_KEYS:?}/application
+  reader:
+    file: ${G0_KEYS:?}/reader.pub
+  cache:
+    file: ${G0_KEYS:?}/cache
+  reader_key:
+    file: ${G0_KEYS:?}/reader
+  broker:
+    file: ${G0_KEYS:?}/broker
+  jwt:
+    file: ${G0_KEYS:?}/jwt
+  fernet:
+    file: ${G0_KEYS:?}/fernet
+  api:
+    file: ${G0_KEYS:?}/api
+  sftp_connection:
+    file: ${G0_KEYS:?}/sftp_connection
+
+networks:
+  default:
+    internal: true

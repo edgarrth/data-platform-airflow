@@ -1,0 +1,14 @@
+# Añadir sólo para alta controlada o rotación explícita del inicializador.
+services:
+  platform-init:
+    volumes:
+      - type: bind
+        source: ${CRYPTO_HOST_ROOT:?}/raw
+        target: /run/secrets/crypto/raw
+        read_only: false
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CRYPTO_HOST_ROOT:?}/field
+        target: /run/secrets/crypto/field
+        read_only: false
+        bind: {create_host_path: false}

@@ -1,0 +1,8 @@
+{
+  "dag_run_id": "manual__example_{request_id}",
+  "logical_date": null,
+  "conf": {
+    "seed_id": "{seed_id}",
+    "business_date": "{business_date}"
+  }
+}

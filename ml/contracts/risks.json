@@ -1,0 +1,14 @@
+{
+ "version":"1.0.0",
+ "features":["log_exposure","activity","ratio","anomaly"],
+ "target":"label",
+ "models":{
+   "credit_risk_scoring":{"horizon_days":90,"outcome":"90 o más días de mora tras el corte","estimator":"LogisticRegression"},
+   "merchant_risk_scoring":{"horizon_days":60,"outcome":"Obligación con 30 o más días de mora tras el corte","estimator":"GradientBoostingClassifier"},
+   "transaction_fraud_detection":{"horizon_days":30,"outcome":"Investigación final con fraude confirmado en la ventana","estimator":"RandomForestClassifier"}
+ },
+ "training_days":[0,230],"calibration_days":[330,400],"test_days":[500,565],"post_days":[565,735],
+ "population":"Escenario histórico sintético con claves de entidad y fecha de corte",
+ "purpose":"Prueba de laboratorio sin decisiones de crédito o de autorización",
+ "exclusions":["censura","investigación abierta","resultado aún no disponible"]
+}

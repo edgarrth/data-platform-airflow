@@ -1,0 +1,23 @@
+Port 2222
+HostKey /data/host_key
+PidFile /run/sshd.pid
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+UsePAM yes
+AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+AllowUsers depositor collector exporter
+DisableForwarding yes
+PermitTTY no
+ChrootDirectory /data/files
+Subsystem sftp internal-sftp
+
+Match User depositor
+    ForceCommand internal-sftp -d /inbound -u 0027
+Match User collector
+    ForceCommand internal-sftp -R -d /inbound
+
+Match User exporter
+    ForceCommand internal-sftp -d /outbound -u 0077

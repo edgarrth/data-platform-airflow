@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools==78.1.1", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "axiz-pipelines"
+version = "0.1.0"
+description = "Procesos de la plataforma de datos Axiz"
+requires-python = ">=3.11"
+dependencies = ["axiz-data-engineering==0.1.0", "psycopg[binary]>=3.3,<4", "boto3>=1.43,<2", "httpx>=0.28,<1", "PyYAML>=6,<7"]
+
+[project.optional-dependencies]
+documents = ["pymongo>=4.12,<5"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["pe.axiz.pipelines*"]
+namespaces = true

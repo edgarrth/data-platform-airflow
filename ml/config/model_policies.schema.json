@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "min_observations",
+    "min_class",
+    "min_group",
+    "max_age_days",
+    "min_coverage",
+    "min_auc",
+    "auc_drop_warning",
+    "ap_margin",
+    "fraud_recall",
+    "max_fpr",
+    "max_tpr_gap",
+    "psi_warning",
+    "psi_critical",
+    "max_latency_ms_per_row",
+    "smoothing",
+    "version",
+    "candidate_thresholds"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "min_observations": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "min_class": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "min_group": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "max_age_days": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "min_coverage": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "min_auc": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "auc_drop_warning": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "ap_margin": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "fraud_recall": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "max_fpr": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "max_tpr_gap": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "psi_warning": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "psi_critical": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "max_latency_ms_per_row": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "smoothing": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "candidate_thresholds": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "exclusiveMaximum": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  }
+}

@@ -1,0 +1,10 @@
+scikit-learn
+scipy
+numpy
+pandas
+shap
+skops
+psycopg[binary]==3.3.9
+boto3==1.44.23
+requests==2.34.2
+pyarrow==26.0.1

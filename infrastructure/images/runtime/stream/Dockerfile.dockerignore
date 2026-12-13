@@ -1,0 +1,8 @@
+**
+!artifacts/jars/*kafka*.jar
+!artifacts/jars/commons-pool2-*.jar
+!artifacts/platform-deps/**
+!infrastructure/init/*.py
+!scripts/lakehouse/catalog.py
+!pipelines/src/pe/axiz/pipelines/jobs/python/streaming/signals.py
+!pipelines/src/pe/axiz/pipelines/jobs/python/bronze_paths.py

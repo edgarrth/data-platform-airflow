@@ -1,0 +1,11 @@
+services:
+  airflow-worker:
+    secrets: [PG_SOURCE]
+    networks: [default, platform, source-net]
+networks:
+  source-net:
+    external: true
+    name: ${G0_SOURCE_NETWORK:?}
+secrets:
+  PG_SOURCE:
+    file: ${G0_KEYS:?}/PG_SOURCE

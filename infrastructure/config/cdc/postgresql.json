@@ -1,0 +1,18 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "tasks.max": "1",
+  "topic.prefix": "cdc.pg.source",
+  "database.hostname": "postgres-source",
+  "database.port": "5432",
+  "database.user": "source_cdc",
+  "database.password": "${file:/run/secrets/cdc-pg.properties:password}",
+  "database.dbname": "source",
+  "plugin.name": "pgoutput",
+  "slot.name": "edep_source",
+  "publication.name": "edep_source",
+  "publication.autocreate.mode": "disabled",
+  "schema.include.list": "payments",
+  "table.include.list": "payments\\.(customers|merchants|authorizations)",
+  "snapshot.mode": "initial",
+  "tombstones.on.delete": "true"
+}

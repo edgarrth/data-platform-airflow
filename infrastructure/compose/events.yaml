@@ -1,0 +1,67 @@
+services:
+  kafka:
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    environment:
+      CLUSTER_ID: ${KRAFT_CLUSTER_ID:?}
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: "BROKER://:9092,CONTROLLER://127.0.0.1:9093"
+      KAFKA_ADVERTISED_LISTENERS: BROKER://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: BROKER:SASL_PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: PLAIN
+      KAFKA_OPTS: -Djava.security.auth.login.config=/run/secrets/kafka_jaas
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    secrets: [kafka_jaas]
+    volumes: [kafka-data:/var/lib/kafka/data]
+    networks: [stream-net]
+    mem_limit: 1400m
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/9092"]
+      interval: 4s
+      timeout: 3s
+      retries: 25
+  mongo-source:
+    image: mongo:8.0@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908
+    entrypoint: ["/bin/bash", "/opt/edep/mongo.sh"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: edep_admin
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /run/secrets/mongo_admin
+    secrets: [mongo_admin, mongo_key]
+    tmpfs: ["/run/mongo:mode=0700,size=1m"]
+    volumes:
+      - mongo-db:/data/db
+      - mongo-config:/data/configdb
+      - ../init/mongo.sh:/opt/edep/mongo.sh:ro
+    mem_limit: 900m
+    networks: [source-net]
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/27017"]
+      interval: 4s
+      timeout: 3s
+      retries: 25
+secrets:
+  kafka_jaas:
+    file: ${EVENT_PRIVATE:?}/kafka_jaas
+  mongo_admin:
+    file: ${EVENT_PRIVATE:?}/mongo_admin
+  mongo_key:
+    file: ${EVENT_PRIVATE:?}/mongo_key
+networks:
+  stream-net:
+    internal: true
+  source-net:
+    internal: true
+volumes:
+  kafka-data:
+  mongo-db:
+  mongo-config:

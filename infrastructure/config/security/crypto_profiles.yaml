@@ -1,0 +1,15 @@
+case_id: CRY-SFTP-01
+profile_version: '1'
+dataset: settlements
+contract_version: '2'
+raw:
+  purpose: bronze_raw
+  keyset_ref: settlements_raw
+  profile: AES256_GCM_HKDF_1MB
+field:
+  purpose: settlement_private_reference
+  keyset_ref: settlements_field
+  profile: AES256_GCM
+  name: beneficiary_account_ref
+  mask: SYN-ACCT-********
+  preview_policy: settlements_authorized_preview

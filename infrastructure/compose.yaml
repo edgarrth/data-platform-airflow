@@ -1,0 +1,651 @@
+name: ${COMPOSE_PROJECT_NAME:-edep}
+
+networks:
+  control-net: {internal: true}
+  data-net: {internal: true}
+  stream-net: {internal: true}
+  source-net: {internal: true}
+  metadata-net: {internal: true}
+  observability-net: {internal: true}
+  ui-net: {}
+
+volumes:
+  objects:
+  airflow-db:
+  platform-db:
+  source-db:
+  files:
+  mongo-db:
+  mongo-config:
+  kafka-data:
+  metadata-search:
+  airflow-logs:
+  streaming-checkpoints:
+  flink-checkpoints:
+  prometheus-data:
+  grafana-data:
+  redis-data:
+
+secrets:
+  source_admin:
+    file: ${SOURCE_PRIVATE:?}/source_admin
+  source_token:
+    file: ${SOURCE_PRIVATE:?}/source_token
+  preview_accounts:
+    file: ${SOURCE_PRIVATE:?}/preview_accounts
+  field_registry:
+    file: ${SOURCE_PRIVATE:?}/field_registry
+  preview_reader:
+    file: ${SOURCE_PRIVATE:?}/preview_reader
+  preview_audit_writer:
+    file: ${SOURCE_PRIVATE:?}/preview_audit_writer
+  source_seed:
+    file: ${SOURCE_PRIVATE:?}/source_seed
+  master_reader:
+    file: ${SOURCE_PRIVATE:?}/master_reader
+  source_cdc:
+    file: ${SOURCE_PRIVATE:?}/source_cdc
+  ingest:
+    file: ${SOURCE_PRIVATE:?}/ingest
+  semantic_publisher:
+    file: ${SOURCE_PRIVATE:?}/semantic_publisher
+  ml_validator:
+    file: ${SOURCE_PRIVATE:?}/ml_validator
+  ml_storage:
+    file: ${PRIVATE_ROOT:?}/access/ml_storage
+  delivery_reader:
+    file: ${SOURCE_PRIVATE:?}/delivery_reader
+  exporter:
+    file: ${SFTP_PRIVATE:?}/exporter.pub
+  exporter_key:
+    file: ${SFTP_PRIVATE:?}/exporter
+  semantic_reader:
+    file: ${SOURCE_PRIVATE:?}/semantic_reader
+  publisher:
+    file: ${SOURCE_PRIVATE:?}/publisher
+  metrics:
+    file: ${SOURCE_PRIVATE:?}/metrics
+  stream_writer:
+    file: ${SOURCE_PRIVATE:?}/stream_writer
+  mongo_admin:
+    file: ${EVENT_PRIVATE:?}/mongo_admin
+  mongo_key:
+    file: ${EVENT_PRIVATE:?}/mongo_key
+  mongo_seed:
+    file: ${EVENT_PRIVATE:?}/mongo_seed
+  mongo_cdc:
+    file: ${EVENT_PRIVATE:?}/mongo_cdc
+  mongo_poll:
+    file: ${EVENT_PRIVATE:?}/mongo_poll
+  mongo_catalog:
+    file: ${EVENT_PRIVATE:?}/mongo_catalog
+  kafka_jaas:
+    file: ${EVENT_PRIVATE:?}/kafka_jaas
+  client_jaas:
+    file: ${EVENT_PRIVATE:?}/client_jaas
+  kafka_admin:
+    file: ${EVENT_PRIVATE:?}/kafka_admin
+  kafka_seed:
+    file: ${EVENT_PRIVATE:?}/kafka_seed
+  kafka_stream:
+    file: ${EVENT_PRIVATE:?}/kafka_stream
+  kafka_producer:
+    file: ${EVENT_PRIVATE:?}/kafka_producer
+  flink_jaas:
+    file: ${EVENT_PRIVATE:?}/flink_jaas
+  flink_access:
+    file: ${PRIVATE_ROOT:?}/access/flink_access
+  flink_secret:
+    file: ${PRIVATE_ROOT:?}/access/flink_secret
+  flink_token:
+    file: ${PRIVATE_ROOT:?}/access/flink_token
+  kafka_reader:
+    file: ${EVENT_PRIVATE:?}/kafka_reader
+  cdc-mongo.properties:
+    file: ${EVENT_PRIVATE:?}/cdc-mongo.properties
+  cdc-pg.properties:
+    file: ${EVENT_PRIVATE:?}/cdc-pg.properties
+  collector:
+    file: ${SFTP_PRIVATE:?}/collector.pub
+  depositor:
+    file: ${SFTP_PRIVATE:?}/depositor.pub
+  host_key:
+    file: ${SFTP_PRIVATE:?}/host_key
+  host_public:
+    file: ${SFTP_PRIVATE:?}/host_key.pub
+  collector_key:
+    file: ${SFTP_PRIVATE:?}/collector
+  depositor_key:
+    file: ${SFTP_PRIVATE:?}/depositor
+  pg_admin:
+    file: ${OM_PRIVATE:?}/pg_admin
+  om_db:
+    file: ${OM_PRIVATE:?}/om_db
+  om_public:
+    file: ${OM_PRIVATE:?}/om_public
+  om_private:
+    file: ${OM_PRIVATE:?}/om_private
+  om_fernet:
+    file: ${OM_PRIVATE:?}/om_fernet
+  access:
+    file: ${RUSTFS_PRIVATE:?}/access
+  secret:
+    file: ${RUSTFS_PRIVATE:?}/secret
+  rustfs_access:
+    file: ${RUSTFS_PRIVATE:?}/access
+  rustfs_secret:
+    file: ${RUSTFS_PRIVATE:?}/secret
+  jdbc:
+    file: ${RUSTFS_PRIVATE:?}/jdbc
+  realm.json:
+    file: ${RUSTFS_PRIVATE:?}/realm.json
+  admin:
+    file: ${PRIVATE_ROOT:?}/airflow/admin
+  application:
+    file: ${PRIVATE_ROOT:?}/airflow/application
+  broker:
+    file: ${PRIVATE_ROOT:?}/airflow/broker
+  jwt:
+    file: ${PRIVATE_ROOT:?}/airflow/jwt
+  api:
+    file: ${PRIVATE_ROOT:?}/airflow/api
+  fernet:
+    file: ${PRIVATE_ROOT:?}/airflow/fernet
+  cache:
+    file: ${PRIVATE_ROOT:?}/airflow/cache
+  airflow_observer:
+    file: ${PRIVATE_ROOT:?}/airflow/airflow_observer
+  airflow_admin:
+    file: ${PRIVATE_ROOT:?}/airflow/airflow_admin
+  PG_PLATFORM_CONTROL:
+    file: ${PRIVATE_ROOT:?}/airflow/PG_PLATFORM_CONTROL
+  PG_SOURCE:
+    file: ${PRIVATE_ROOT:?}/airflow/PG_SOURCE
+  HTTP_CUSTOMER_FX:
+    file: ${PRIVATE_ROOT:?}/airflow/HTTP_CUSTOMER_FX
+  SFTP_SETTLEMENTS:
+    file: ${PRIVATE_ROOT:?}/airflow/SFTP_SETTLEMENTS
+  grafana_admin:
+    file: ${PRIVATE_ROOT:?}/runtime/grafana_admin
+  om_publish:
+    file: ${PRIVATE_ROOT:?}/runtime/om_publish
+  om_admin:
+    file: ${PRIVATE_ROOT:?}/runtime/om_admin
+  OBJECT_STORAGE:
+    file: ${PRIVATE_ROOT:?}/access/OBJECT_STORAGE
+  lab_reader:
+    file: ${PRIVATE_ROOT:?}/access/lab_reader
+  lab_storage:
+    file: ${PRIVATE_ROOT:?}/access/lab_storage
+  spark_storage:
+    file: ${PRIVATE_ROOT:?}/access/spark_storage
+  stream_storage:
+    file: ${PRIVATE_ROOT:?}/access/stream_storage
+
+x-polaris: &polaris
+  environment:
+    POLARIS_PERSISTENCE_TYPE: relational-jdbc
+    POLARIS_PERSISTENCE_RELATIONAL_JDBC_DATABASE_TYPE: postgresql
+    QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres-platform:5432/polaris
+    QUARKUS_DATASOURCE_USERNAME: polaris
+    POLARIS_REALM_CONTEXT_REALMS: POLARIS
+    QUARKUS_OTEL_SDK_DISABLED: "true"
+    JAVA_OPTS_APPEND: -Xmx640m
+    AWS_REGION: us-east-1
+  entrypoint:
+    - /bin/sh
+    - -ec
+    - |
+      export QUARKUS_DATASOURCE_PASSWORD="$$(cat /run/secrets/jdbc)"
+      if [ -f /run/secrets/access ]; then
+        export AWS_ACCESS_KEY_ID="$$(cat /run/secrets/access)"
+        export AWS_SECRET_ACCESS_KEY="$$(cat /run/secrets/secret)"
+      fi
+      exec /opt/jboss/container/java/run/run-java.sh "$$@"
+    - polaris
+
+
+x-platform: &platform
+  image: edep-platform:0.1.0
+  pull_policy: never
+  user: "${RUNTIME_UID:?}:${RUNTIME_GID:?}"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    EDEP_PROJECT_ID: ${EDEP_PROJECT_ID:?}
+    KRAFT_CLUSTER_ID: ${KRAFT_CLUSTER_ID:?}
+  mem_limit: 512m
+
+x-airflow: &airflow
+  image: edep-airflow:3.4.1
+  pull_policy: never
+  networks: [control-net, observability-net]
+  environment:
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
+    AIRFLOW__API__WORKERS: "1"
+    AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: "1"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    SFTP_ROUTE_POLICY: ${SFTP_ROUTE_POLICY:-hybrid}
+  secrets: [application, broker, jwt, fernet, api]
+  volumes: [airflow-logs:/opt/airflow/logs]
+  depends_on:
+    airflow-init: {condition: service_completed_successfully}
+  mem_limit: 1100m
+
+services:
+  postgres-platform:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_admin
+    secrets: [pg_admin]
+    volumes: [platform-db:/var/lib/postgresql/data]
+    networks: [data-net, metadata-net]
+    mem_limit: 850m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "postgres", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  postgres-airflow:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin
+      POSTGRES_DB: airflow
+    secrets: [admin, application]
+    networks: [control-net]
+    volumes:
+      - airflow-db:/var/lib/postgresql/data
+      - ./init/airflow-role.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    mem_limit: 600m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "airflow", "-U", "airflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "/run/secrets/cache"]
+    secrets: [cache]
+    networks: [control-net]
+    volumes: [redis-data:/data]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q NOAUTH"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  postgres-source:
+    extends: {file: compose/postgres-source.yaml, service: postgres-source}
+    mem_limit: 512m
+  kafka:
+    extends: {file: compose/events.yaml, service: kafka}
+  mongo-source:
+    extends: {file: compose/events.yaml, service: mongo-source}
+  sftp:
+    extends: {file: compose/sftp.yaml, service: sftp}
+    secrets: [host_key, exporter]
+    networks: [source-net, ui-net]
+    mem_limit: 160m
+  rustfs:
+    extends: {file: compose/storage.yaml, service: rustfs}
+    ports: !reset []
+    networks: [data-net]
+    mem_limit: 1000m
+  platform-init:
+    <<: *platform
+    build: {context: .., dockerfile: infrastructure/images/runtime/platform/Dockerfile, network: none}
+    command: [infrastructure.init.platform]
+    networks: [data-net, stream-net, source-net]
+    secrets: [pg_admin, om_db, jdbc, access, secret, source_admin, preview_reader, preview_audit_writer,
+              source_seed, source_cdc, master_reader, ingest, publisher, semantic_publisher, semantic_reader, delivery_reader, ml_validator, metrics, stream_writer,
+              mongo_admin, mongo_seed, mongo_cdc, mongo_poll, mongo_catalog, kafka_admin]
+    volumes:
+      - ${PRIVATE_ROOT:?}/access:/state
+      - ${SOURCE_PRIVATE:?}/field_registry:/state/field_registry
+      - ${CRYPTO_HOST_ROOT:?}:/run/secrets/crypto
+    depends_on:
+      postgres-platform: {condition: service_healthy}
+      postgres-source: {condition: service_healthy}
+      mongo-source: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      rustfs: {condition: service_healthy}
+  polaris-init:
+    <<: *polaris
+    image: apache/polaris-admin-tool:1.9.1@sha256:813fddcd6e335e31e754d50fd47c3a3fb3e7fbbd20f015556a45990152c57e56
+    networks: [data-net]
+    command: ["bootstrap", "--credentials-file=/run/secrets/realm.json"]
+    secrets: [jdbc, realm.json]
+    depends_on:
+      platform-init: {condition: service_completed_successfully}
+  polaris:
+    <<: *polaris
+    image: apache/polaris:1.9.1@sha256:f2a9a03f4e6ef40045c629bbd0d83d404f638e5900759438f5f4b6711a93d61c
+    networks: [data-net]
+    command: []
+    secrets: [jdbc, access, secret]
+    depends_on:
+      polaris-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8182/q/health/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+  openmetadata-search:
+    extends: {file: compose/metadata.yaml, service: openmetadata-search}
+  openmetadata-migrate:
+    secrets: [om_admin]
+    environment: &om-identity
+      AUTHORIZER_ADMIN_PRINCIPALS: "[edep]"
+      AUTHORIZER_ADMIN_EMAILS: "[edep@openmetadata.org]"
+    extends: {file: compose/metadata.yaml, service: openmetadata-migrate}
+    depends_on:
+      platform-init: {condition: service_completed_successfully}
+  openmetadata-server:
+    environment: *om-identity
+    extends: {file: compose/metadata.yaml, service: openmetadata-server}
+    networks: [ui-net]
+    ports: ["127.0.0.1:8585:8585"]
+  source-api:
+    extends: {file: compose/sources.yaml, service: source-api}
+    networks: [source-net, data-net, ui-net]
+    depends_on:
+      platform-init: {condition: service_completed_successfully}
+  kafka-connect:
+    image: edep-connect:4.4.0
+    pull_policy: never
+    networks: [source-net, stream-net]
+    secrets: [client_jaas, cdc-pg.properties, cdc-mongo.properties]
+    environment:
+      KAFKA_OPTS: -Djava.security.auth.login.config=/run/secrets/client_jaas
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+    mem_limit: 1200m
+    depends_on:
+      platform-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8083/connectors"]
+      interval: 8s
+      timeout: 5s
+      retries: 20
+  airflow-init:
+    <<: *airflow
+    build: {context: .., dockerfile: infrastructure/images/runtime/airflow/Dockerfile, network: none}
+    command: [init]
+    secrets: [application, broker, jwt, fernet, api, airflow_admin, airflow_observer]
+    depends_on:
+      postgres-airflow: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  airflow-api-server:
+    <<: *airflow
+    networks: [control-net, observability-net, ui-net]
+    command: [api-server]
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://localhost:8080/api/v2/monitor/health',timeout=4).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 20
+  airflow-scheduler:
+    <<: *airflow
+    command: [scheduler]
+  airflow-dag-processor:
+    <<: *airflow
+    command: [dag-processor]
+  airflow-triggerer:
+    <<: *airflow
+    networks: [control-net, observability-net, stream-net]
+    secrets: [application, broker, jwt, fernet, api, kafka_reader]
+    command: [triggerer]
+  airflow-worker:
+    <<: *airflow
+    image: edep-worker:3.4.1
+    build:
+      context: ..
+      dockerfile: infrastructure/images/runtime/worker/Dockerfile
+      network: none
+      additional_contexts: {edep-airflow: "service:airflow-init"}
+    command: ["celery", "worker", "--queues", "control,default,file_transfer,ingestion,python,maintenance,spark,metadata,analytics"]
+    user: "${RUNTIME_UID:?}:0"
+    mem_limit: 4g
+    env_file: ../.env.example
+    environment:
+      HOME: /home/airflow
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
+      CRYPTO_RAW_DIR: /run/secrets/crypto/raw
+      CRYPTO_FIELD_DIR: /run/secrets/crypto/field
+      SFTP_ROUTES: /opt/edep/config/sftp/ingestion.yaml
+      SFTP_ROUTE_POLICY: ${SFTP_ROUTE_POLICY:-hybrid}
+    depends_on:
+      platform-init: {condition: service_completed_successfully}
+      airflow-api-server: {condition: service_healthy}
+    networks: [control-net, data-net, source-net, stream-net, metadata-net, observability-net]
+    secrets: [application, broker, jwt, fernet, api, collector_key, mongo_poll, PG_PLATFORM_CONTROL, PG_SOURCE, HTTP_CUSTOMER_FX, OBJECT_STORAGE, SFTP_SETTLEMENTS, spark_storage, lab_storage, lab_reader, ml_storage, publisher, om_publish, semantic_publisher, semantic_reader, delivery_reader, exporter_key, host_public, airflow_observer]
+    volumes:
+      - airflow-logs:/opt/airflow/logs
+      - ${CRYPTO_HOST_ROOT:?}/raw:/run/secrets/crypto/raw:ro
+      - ${CRYPTO_HOST_ROOT:?}/field:/run/secrets/crypto/field:ro
+      - ${PRIVATE_ROOT:?}/spark:/run/spark:ro
+  spark-master:
+    extends: {file: compose/processing.yaml, service: spark-master}
+    networks: [data-net]
+  spark-worker-1:
+    extends: {file: compose/processing.yaml, service: spark-worker-1}
+    networks: [data-net]
+  spark-worker-2:
+    extends: {file: compose/processing.yaml, service: spark-worker-2}
+    networks: [data-net]
+  seed:
+    <<: *platform
+    networks: [source-net, stream-net, data-net]
+    command: [infrastructure.init.seed]
+    secrets: [source_seed, publisher, kafka_seed, mongo_seed, host_public, depositor_key]
+    volumes: ["${SOURCE_SEED_DIR:?}:/opt/source"]
+    environment:
+      DATA_SCALE: ${DATA_SCALE:-tiny}
+      SEED: ${SEED:-42}
+      BUSINESS_START_DATE: ${BUSINESS_START_DATE:-2026-01-01}
+      BUSINESS_DAYS: ${BUSINESS_DAYS:-30}
+      SCENARIO: ${SCENARIO:-baseline}
+    depends_on:
+      platform-init: {condition: service_completed_successfully}
+      sftp: {condition: service_healthy}
+      source-api: {condition: service_healthy}
+  spark-streaming:
+    image: edep-stream:4.1.4
+    build: {context: .., dockerfile: infrastructure/images/runtime/stream/Dockerfile, network: none, args: {RUNTIME_UID: "${RUNTIME_UID:?}"}}
+    pull_policy: never
+    user: "${RUNTIME_UID:?}:${RUNTIME_GID:?}"
+    init: true
+    mem_limit: 1500m
+    networks: [data-net, stream-net]
+    environment:
+      EDEP_PROJECT_ID: ${EDEP_PROJECT_ID:?}
+      STREAM_MICROBATCH_INTERVAL: ${STREAM_MICROBATCH_INTERVAL:-2 seconds}
+      STREAM_WINDOW_SECONDS: ${STREAM_WINDOW_SECONDS:-1800}
+    secrets: [kafka_stream, stream_writer, stream_storage]
+    volumes: [streaming-checkpoints:/var/lib/spark/checkpoints]
+    depends_on:
+      seed: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python3, -c, "import time,os; assert time.time()-os.stat('/tmp/streaming.live').st_mtime<120"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+  event-producer:
+    <<: *platform
+    networks: [stream-net]
+    secrets: [kafka_producer]
+    command: [infrastructure.init.producer]
+    environment:
+      EVENT_BUDGET: ${EVENT_BUDGET:-360}
+      EVENT_INTERVAL_SECONDS: ${EVENT_INTERVAL_SECONDS:-10}
+    depends_on:
+      seed: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, -c, "import time,os; assert time.time()-os.stat('/tmp/producer.live').st_mtime<50"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  flink-jobmanager:
+    image: edep-flink:2.3.1
+    pull_policy: never
+    command: jobmanager
+    depends_on:
+      platform-init: {condition: service_completed_successfully}
+    mem_limit: 1250m
+    networks: [data-net, stream-net, observability-net, ui-net]
+    ports: ["127.0.0.1:8081:8081"]
+    entrypoint: ["/bin/bash","/opt/edep/flink.sh"]
+    secrets: [flink_jaas, flink_access, flink_secret, flink_token]
+    volumes:
+      - ./init/flink.sh:/opt/edep/flink.sh:ro
+      - flink-checkpoints:/opt/flink/state
+    environment: &flink-env
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        jobmanager.rpc.port: 6123
+        blob.server.port: 6124
+        taskmanager.rpc.port: 6122
+        taskmanager.data.port: 6121
+        rest.bind-address: 0.0.0.0
+        rest.address: flink-jobmanager
+        jobmanager.memory.process.size: 1024m
+        taskmanager.memory.process.size: 1536m
+        taskmanager.numberOfTaskSlots: ${FLINK_TASK_SLOTS:-4}
+        parallelism.default: 1
+        s3.endpoint: http://rustfs:9000
+        s3.path.style.access: true
+        s3.connection.ssl.enabled: false
+        s3.region: us-east-1
+        execution.checkpointing.interval: 10s
+        execution.checkpointing.dir: s3://artifacts/checkpoints/flink
+        execution.checkpointing.savepoint-dir: s3://artifacts/savepoints/flink
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/overview"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+  flink-taskmanager:
+    image: edep-flink:2.3.1
+    pull_policy: never
+    command: taskmanager
+    networks: [data-net, stream-net, observability-net]
+    entrypoint: ["/bin/bash","/opt/edep/flink.sh"]
+    secrets: [flink_jaas, flink_access, flink_secret, flink_token]
+    volumes:
+      - ./init/flink.sh:/opt/edep/flink.sh:ro
+      - flink-checkpoints:/opt/flink/state
+    environment: *flink-env
+    mem_limit: 2900m
+    depends_on:
+      flink-jobmanager: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9249/metrics"]
+      interval: 20s
+      timeout: 5s
+      retries: 8
+  cadvisor:
+    image: ghcr.io/google/cadvisor:0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916
+    command: ["--housekeeping_interval=20s", "--max_housekeeping_interval=30s", "--store_container_labels=false", "--disable_metrics=percpu,sched,tcp,udp,hugetlb,referenced_memory,process"]
+    networks: [observability-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cgroup: host
+    volumes:
+      - /sys:/sys:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
+    mem_limit: 250m
+  mailpit:
+    image: axllent/mailpit:v1.35.0@sha256:e8e223dffcee725fc0e54371980e4c640a8994bcc38426a381f71988ef0749ec
+    networks: [observability-net, ui-net]
+    environment:
+      MP_MAX_MESSAGES: "500"
+      MP_DISABLE_VERSION_CHECK: "true"
+    ports: ["127.0.0.1:8025:8025"]
+    mem_limit: 128m
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    networks: [observability-net]
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes: [./config/otel/config.yaml:/etc/otel/config.yaml:ro]
+    mem_limit: 300m
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    networks: [observability-net, ui-net]
+    ports: ["127.0.0.1:9090:9090"]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d", "--storage.tsdb.path=/prometheus"]
+    volumes:
+      - ./config/prometheus/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    mem_limit: 500m
+  grafana:
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    networks: [observability-net, data-net, ui-net]
+    ports: ["127.0.0.1:3000:3000"]
+    secrets: [grafana_admin, metrics]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export GRAFANA_READER_PASSWORD="$$(cat /run/secrets/metrics)"
+        exec /run.sh
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: mailpit:1025
+      GF_SMTP_FROM_ADDRESS: plataforma@lab.invalid
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./config/grafana/datasources.yaml:/etc/grafana/provisioning/datasources/edep.yaml:ro
+      - grafana-data:/var/lib/grafana
+    mem_limit: 500m
+    depends_on:
+      platform-init: {condition: service_completed_successfully}
+  ready:
+    <<: *platform
+    networks: [control-net, stream-net, data-net, source-net, metadata-net, observability-net]
+    command: [infrastructure.init.ready]
+    secrets: [grafana_admin, om_admin, metrics, mongo_poll, kafka_reader, airflow_admin, om_publish]
+    environment:
+      EDEP_ALERT_TO: ${EDEP_ALERT_TO:-operaciones@lab.invalid}
+      FLINK_TASK_SLOTS: ${FLINK_TASK_SLOTS:-4}
+    volumes:
+      - ${PRIVATE_ROOT:?}/catalog:/catalog
+      - ${PRIVATE_ROOT:?}/spark:/spark
+      - ../artifacts/reports/startup:/reports
+    depends_on:
+      seed: {condition: service_completed_successfully}
+      openmetadata-migrate: {condition: service_completed_successfully}
+      polaris-init: {condition: service_completed_successfully}
+      airflow-init: {condition: service_completed_successfully}
+      platform-init: {condition: service_completed_successfully}
+      airflow-api-server: {condition: service_healthy}
+      openmetadata-server: {condition: service_healthy}
+      kafka-connect: {condition: service_healthy}
+      source-api: {condition: service_healthy}
+      spark-master: {condition: service_healthy}
+      spark-worker-1: {condition: service_healthy}
+      spark-worker-2: {condition: service_healthy}
+      flink-taskmanager: {condition: service_healthy}
+      polaris: {condition: service_healthy}
+      spark-streaming: {condition: service_healthy}
+      event-producer: {condition: service_healthy}
+      sftp: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      mongo-source: {condition: service_healthy}
+      rustfs: {condition: service_healthy}
+      airflow-worker: {condition: service_started}
+      airflow-scheduler: {condition: service_started}
+      airflow-dag-processor: {condition: service_started}
+      airflow-triggerer: {condition: service_started}
+      grafana: {condition: service_started}
+      prometheus: {condition: service_started}
+      cadvisor: {condition: service_started}
+      otel-collector: {condition: service_started}
+      mailpit: {condition: service_started}

@@ -1,0 +1,819 @@
+version: 1
+transport_window:
+  max_seconds: 1800
+  max_records: 50000
+dags:
+- id: P01
+  dag_id: settlements_ingestion
+  mesh:
+  - mesh_ingestion
+  processing_mode:
+  - batch
+  engine:
+  - python
+  trigger_type:
+  - asset-or-cron
+  layer:
+  - bronze
+  purpose: SFTP sensor y archivos mapeados
+  domain: settlement
+  source_system:
+  - sftp
+- id: P02
+  dag_id: fees_sftp_ingestion
+  mesh:
+  - mesh_ingestion
+  processing_mode:
+  - batch
+  engine:
+  - python
+  trigger_type:
+  - asset-or-cron
+  layer:
+  - bronze
+  purpose: SFTP fees
+  domain: settlement
+  source_system:
+  - sftp
+- id: P03
+  dag_id: adjustments_sftp_ingestion
+  mesh:
+  - mesh_ingestion
+  processing_mode:
+  - batch
+  engine:
+  - python
+  trigger_type:
+  - asset-or-cron
+  layer:
+  - bronze
+  purpose: SFTP XLSX
+  domain: settlement
+  source_system:
+  - sftp
+- id: P04
+  dag_id: authorizations_full_load
+  mesh:
+  - mesh_ingestion
+  processing_mode:
+  - batch
+  engine:
+  - python
+  trigger_type:
+  - manual
+  layer:
+  - bronze
+  purpose: full snapshot
+  domain: payments
+  source_system:
+  - postgresql
+  capture_method:
+  - full
+- id: P05
+  dag_id: authorizations_incremental_load
+  mesh:
+  - mesh_ingestion
+  processing_mode:
+  - incremental-batch
+  engine:
+  - python
+  trigger_type:
+  - cron
+  - backfill
+  layer:
+  - bronze
+  purpose: cursor compuesto
+  domain: payments
+  source_system:
+  - postgresql
+  capture_method:
+  - incremental-timestamp
+- id: P06
+  dag_id: master_data_ingestion
+  mesh:
+  - mesh_ingestion
+  processing_mode:
+  - batch
+  - incremental-batch
+  engine:
+  - python
+  trigger_type:
+  - cron
+  layer:
+  - bronze
+  purpose: fan-out maestros
+  domain: reference-data
+  source_system:
+  - postgresql
+  capture_method:
+  - full
+  - incremental-timestamp
+- id: P07
+  dag_id: disputes_ingestion
+  mesh:
+  - mesh_ingestion
+  processing_mode:
+  - incremental-batch
+  engine:
+  - python
+  trigger_type:
+  - cron
+  layer:
+  - bronze
+  purpose: MongoDB delta
+  domain: risk
+  source_system:
+  - mongodb
+  capture_method:
+  - incremental-timestamp
+- id: P08
+  dag_id: customer_fx_api_ingestion
+  mesh:
+  - mesh_ingestion
+  processing_mode:
+  - incremental-batch
+  engine:
+  - python
+  trigger_type:
+  - cron
+  layer:
+  - bronze
+  purpose: REST paginada
+  domain: reference-data
+  source_system:
+  - rest
+  capture_method:
+  - rest-paged
+- id: P09
+  dag_id: reference_data_processing
+  mesh:
+  - mesh_silver
+  processing_mode:
+  - batch
+  engine:
+  - python
+  - spark
+  trigger_type:
+  - asset
+  layer:
+  - silver
+  purpose: conformance/SCD2
+  domain: reference-data
+- id: P10
+  dag_id: authorizations_silver
+  mesh:
+  - mesh_silver
+  processing_mode:
+  - incremental-batch
+  engine:
+  - spark
+  trigger_type:
+  - asset
+  layer:
+  - silver
+  purpose: MERGE autorizaciones
+  domain: payments
+- id: P11
+  dag_id: settlements_silver
+  mesh:
+  - mesh_silver
+  processing_mode:
+  - batch
+  engine:
+  - spark
+  trigger_type:
+  - asset
+  layer:
+  - silver
+  purpose: join liquidaciones
+  domain: settlement
+- id: P12
+  dag_id: payments_stream_supervision
+  mesh:
+  - mesh_streaming
+  processing_mode:
+  - control
+  engine:
+  - python
+  - spark
+  - flink
+  trigger_type:
+  - cron
+  layer:
+  - cross-layer
+  purpose: supervisión de microbatch y streaming continuo
+  domain: payments
+- id: P13
+  dag_id: payments_replay
+  mesh:
+  - mesh_streaming
+  processing_mode:
+  - batch
+  - microbatch
+  - streaming
+  - realtime
+  - benchmark
+  engine:
+  - python
+  - spark
+  - flink
+  trigger_type:
+  - manual
+  layer:
+  - lab
+  purpose: AvailableNow y comparación de modos
+  domain: payments
+- id: P14
+  dag_id: payments_silver
+  mesh:
+  - mesh_silver
+  - mesh_streaming
+  processing_mode:
+  - incremental-batch
+  engine:
+  - spark
+  trigger_type:
+  - asset
+  layer:
+  - silver
+  purpose: dedup/merge raw comprometido
+  domain: payments
+- id: P15
+  dag_id: financial_reconciliation
+  mesh:
+  - mesh_gold
+  processing_mode:
+  - batch
+  engine:
+  - python
+  - spark
+  trigger_type:
+  - asset
+  layer:
+  - gold
+  purpose: conciliación
+  domain: settlement
+- id: P16
+  dag_id: financial_gold_build
+  mesh:
+  - mesh_gold
+  processing_mode:
+  - batch
+  - analytical-sql
+  engine:
+  - spark
+  - duckdb
+  trigger_type:
+  - asset
+  layer:
+  - gold
+  purpose: dimensiones/hechos/marts
+  domain: payments
+- id: P17
+  dag_id: settlement_export
+  mesh:
+  - mesh_gold
+  processing_mode:
+  - batch
+  engine:
+  - python
+  - postgresql
+  trigger_type:
+  - asset
+  layer:
+  - gold
+  purpose: export SFTP
+  domain: settlement
+- id: P18
+  dag_id: historical_reprocessing
+  mesh:
+  - mesh_operations
+  processing_mode:
+  - batch
+  - incremental-batch
+  engine:
+  - python
+  - spark
+  trigger_type:
+  - manual
+  layer:
+  - cross-layer
+  purpose: reproceso
+  domain: operations
+- id: P19
+  dag_id: data_retention_maintenance
+  mesh:
+  - mesh_operations
+  processing_mode:
+  - maintenance
+  engine:
+  - python
+  trigger_type:
+  - cron
+  layer:
+  - cross-layer
+  purpose: retención
+  domain: operations
+- id: P20
+  dag_id: pipeline_recovery
+  mesh:
+  - mesh_operations
+  processing_mode:
+  - control
+  engine:
+  - python
+  trigger_type:
+  - cron
+  layer:
+  - cross-layer
+  purpose: recovery
+  domain: operations
+- id: P21
+  dag_id: iceberg_table_lifecycle
+  mesh:
+  - mesh_lakehouse
+  processing_mode:
+  - batch
+  - maintenance
+  engine:
+  - spark
+  - pyiceberg
+  trigger_type:
+  - manual
+  layer:
+  - lab
+  purpose: Iceberg lifecycle
+  domain: operations
+- id: P22
+  dag_id: delta_table_lifecycle
+  mesh:
+  - mesh_lakehouse
+  processing_mode:
+  - batch
+  engine:
+  - spark
+  trigger_type:
+  - manual
+  layer:
+  - lab
+  purpose: Delta lifecycle
+  domain: operations
+- id: P23
+  dag_id: duckdb_analytics_validation
+  mesh:
+  - mesh_lakehouse
+  processing_mode:
+  - analytical-sql
+  engine:
+  - duckdb
+  - pyiceberg
+  trigger_type:
+  - manual
+  layer:
+  - lab
+  purpose: interoperabilidad
+  domain: operations
+- id: P24
+  dag_id: lakehouse_table_maintenance
+  mesh:
+  - mesh_lakehouse
+  processing_mode:
+  - maintenance
+  engine:
+  - spark
+  - pyiceberg
+  trigger_type:
+  - manual
+  layer:
+  - lab
+  purpose: compactación
+  domain: operations
+- id: P25
+  dag_id: lakehouse_format_benchmark
+  mesh:
+  - mesh_lakehouse
+  processing_mode:
+  - batch
+  - analytical-sql
+  - benchmark
+  engine:
+  - spark
+  - duckdb
+  trigger_type:
+  - manual
+  layer:
+  - lab
+  purpose: benchmark formatos
+  domain: operations
+- id: P26
+  dag_id: gold_iceberg_publication
+  mesh:
+  - mesh_gold
+  processing_mode:
+  - batch
+  engine:
+  - spark
+  - postgresql
+  trigger_type:
+  - asset
+  layer:
+  - gold
+  purpose: publicación certificada
+  domain: payments
+- id: P27
+  dag_id: disputes_silver
+  mesh:
+  - mesh_silver
+  processing_mode:
+  - incremental-batch
+  engine:
+  - spark
+  trigger_type:
+  - asset
+  layer:
+  - silver
+  purpose: disputas
+  domain: risk
+- id: P28
+  dag_id: semantic_model_build
+  mesh:
+  - mesh_semantic
+  processing_mode:
+  - analytical-sql
+  engine:
+  - python
+  - postgresql
+  trigger_type:
+  - asset
+  layer:
+  - semantic
+  purpose: compiler y modelos
+  domain: payments
+- id: P29
+  dag_id: semantic_publication
+  mesh:
+  - mesh_semantic
+  processing_mode:
+  - control
+  - analytical-sql
+  engine:
+  - python
+  - postgresql
+  trigger_type:
+  - asset
+  layer:
+  - semantic
+  purpose: release semántica
+  domain: payments
+- id: P30
+  dag_id: sftp_arrival_discovery
+  mesh:
+  - mesh_ingestion
+  processing_mode:
+  - control
+  engine:
+  - python
+  trigger_type:
+  - cron
+  layer:
+  - bronze
+  purpose: polling SFTP autónomo, observaciones y Asset interno
+  domain: settlement
+  source_system:
+  - sftp
+  capture_method:
+  - sftp-poll
+- id: P31
+  dag_id: kafka_event_dispatch
+  mesh:
+  - mesh_streaming
+  processing_mode:
+  - control
+  engine:
+  - python
+  - kafka
+  trigger_type:
+  - kafka-event
+  layer:
+  - bronze
+  purpose: AssetWatcher control
+  domain: operations
+  source_system:
+  - kafka
+  capture_method:
+  - kafka
+- id: G01
+  dag_id: metadata_inventory
+  mesh:
+  - mesh_governance
+  processing_mode:
+  - control
+  engine:
+  - python
+  - openmetadata
+  trigger_type:
+  - cron
+  - manual
+  layer:
+  - cross-layer
+  purpose: inventario
+  domain: governance
+- id: G02
+  dag_id: metadata_lineage_sync
+  mesh:
+  - mesh_governance
+  processing_mode:
+  - control
+  engine:
+  - python
+  - openmetadata
+  - kafka
+  trigger_type:
+  - cron
+  layer:
+  - cross-layer
+  purpose: linaje
+  domain: governance
+- id: G03
+  dag_id: metadata_quality_sync
+  mesh:
+  - mesh_governance
+  processing_mode:
+  - control
+  - batch
+  engine:
+  - python
+  - openmetadata
+  - spark
+  - duckdb
+  trigger_type:
+  - cron
+  layer:
+  - cross-layer
+  purpose: calidad
+  domain: governance
+- id: G04
+  dag_id: metadata_governance_sync
+  mesh:
+  - mesh_governance
+  processing_mode:
+  - control
+  engine:
+  - python
+  - openmetadata
+  trigger_type:
+  - cron
+  - asset
+  layer:
+  - cross-layer
+  purpose: gobierno
+  domain: governance
+- id: O01
+  dag_id: mesh_operations_control
+  mesh:
+  - mesh_operations
+  processing_mode:
+  - control
+  engine:
+  - python
+  - postgresql
+  trigger_type:
+  - cron
+  - manual
+  layer:
+  - cross-layer
+  purpose: operación/alertas
+  domain: operations
+- id: M01
+  dag_id: ml_feature_build
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - batch
+  engine:
+  - spark
+  - python
+  trigger_type:
+  - asset
+  layer:
+  - gold
+  purpose: features/labels
+  domain: risk
+- id: M02
+  dag_id: credit_risk_training
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - batch
+  engine:
+  - python
+  trigger_type:
+  - manual
+  layer:
+  - gold
+  purpose: fit crédito
+  domain: risk
+- id: M03
+  dag_id: transaction_fraud_training
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - batch
+  engine:
+  - python
+  trigger_type:
+  - manual
+  layer:
+  - gold
+  purpose: fit fraude
+  domain: risk
+- id: M04
+  dag_id: merchant_risk_training
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - batch
+  engine:
+  - python
+  trigger_type:
+  - manual
+  layer:
+  - gold
+  purpose: fit comercio
+  domain: risk
+- id: M05
+  dag_id: ml_model_validation
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - batch
+  engine:
+  - python
+  trigger_type:
+  - asset
+  layer:
+  - gold
+  purpose: validación candidato
+  domain: risk
+- id: M06
+  dag_id: ml_model_publication
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - control
+  engine:
+  - python
+  - postgresql
+  trigger_type:
+  - manual
+  layer:
+  - gold
+  purpose: aprobación publicación
+  domain: risk
+- id: M07
+  dag_id: ml_batch_inference
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - batch
+  - incremental-batch
+  engine:
+  - python
+  - spark
+  - postgresql
+  trigger_type:
+  - asset-or-cron
+  layer:
+  - silver
+  - gold
+  purpose: inferencia batch y reconciliar predicciones Flink mediante Silver certificada
+    y Gold ML
+  domain: risk
+- id: M08
+  dag_id: ml_performance_evaluation
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - batch
+  engine:
+  - python
+  - postgresql
+  trigger_type:
+  - cron
+  - manual
+  - backfill
+  layer:
+  - gold
+  purpose: evaluación semanal
+  domain: risk
+- id: M09
+  dag_id: ml_drift_monitoring
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - batch
+  engine:
+  - python
+  - postgresql
+  trigger_type:
+  - cron
+  - manual
+  layer:
+  - gold
+  purpose: drift diario
+  domain: risk
+- id: M10
+  dag_id: ml_governance_sync
+  mesh:
+  - mesh_ml
+  processing_mode:
+  - control
+  engine:
+  - python
+  - openmetadata
+  trigger_type:
+  - asset-or-cron
+  layer:
+  - cross-layer
+  purpose: gobierno ML
+  domain: risk
+- id: F01
+  dag_id: flink_operational_release
+  mesh:
+  - mesh_streaming
+  processing_mode:
+  - control
+  - streaming
+  - realtime
+  engine:
+  - python
+  - flink
+  trigger_type:
+  - manual
+  layer:
+  - cross-layer
+  purpose: release de jobs continuos con estado
+  domain: risk
+- id: F02
+  dag_id: flink_operational_reconciliation
+  mesh:
+  - mesh_streaming
+  processing_mode:
+  - incremental-batch
+  engine:
+  - spark
+  - python
+  trigger_type:
+  - asset
+  layer:
+  - silver
+  purpose: reconciliación salidas Flink
+  domain: risk
+- id: C01
+  dag_id: cdc_connector_control
+  mesh:
+  - mesh_ingestion
+  - mesh_streaming
+  processing_mode:
+  - control
+  - streaming
+  engine:
+  - python
+  - kafka-connect
+  - debezium
+  trigger_type:
+  - cron
+  - manual
+  layer:
+  - cross-layer
+  purpose: supervisar captura WAL/Change Streams, lifecycle de conectores
+  domain: operations
+  source_system:
+  - postgresql
+  - mongodb
+  capture_method:
+  - cdc
+- id: C02
+  dag_id: cdc_ingestion_reconciliation
+  mesh:
+  - mesh_ingestion
+  - mesh_streaming
+  processing_mode:
+  - incremental-batch
+  - analytical-sql
+  engine:
+  - python
+  - spark
+  - duckdb
+  trigger_type:
+  - asset-or-cron
+  layer:
+  - bronze
+  - silver
+  purpose: verificar CDC, snapshots y deltas, gate y comparación de estado
+  domain: operations
+  source_system:
+  - postgresql
+  - mongodb
+  capture_method:
+  - cdc

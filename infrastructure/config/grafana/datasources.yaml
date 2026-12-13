@@ -1,0 +1,23 @@
+apiVersion: 1
+datasources:
+  - name: PostgreSQL Operations
+    uid: edep-postgres-ops
+    type: postgres
+    access: proxy
+    url: postgres-platform:5432
+    user: grafana_reader
+    jsonData:
+      database: platform_control
+      sslmode: disable
+      postgresVersion: 1600
+      maxOpenConns: 5
+      maxIdleConns: 2
+    secureJsonData:
+      password: $GRAFANA_READER_PASSWORD
+  - name: Prometheus
+    uid: edep-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    jsonData:
+      timeInterval: 30s

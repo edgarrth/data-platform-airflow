@@ -1,0 +1,24 @@
+services:
+  sftp:
+    image: lscr.io/linuxserver/openssh-server:version-10.2_p1-r0@sha256:67d4c3a1402179a6579aa217a38b52ced557eb8a0c17a8e32fe986a4549fdee4
+    entrypoint: ["/bin/sh", "/opt/edep/sftp.sh"]
+    secrets: [collector, depositor]
+    ports: ["127.0.0.1:2222:2222"]
+    volumes:
+      - files:/data
+      - ../init/sftp.sh:/opt/edep/sftp.sh:ro
+      - ../config/sftp/sshd_config:/etc/ssh/edep.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /data/host_key.pub && nc -z 127.0.0.1 2222"]
+      interval: 15s
+      start_period: 10s
+      start_interval: 2s
+      timeout: 3s
+      retries: 3
+secrets:
+  collector:
+    file: ${SFTP_PRIVATE:?}/collector.pub
+  depositor:
+    file: ${SFTP_PRIVATE:?}/depositor.pub
+volumes:
+  files:

@@ -1,0 +1,185 @@
+{
+  "uid": "edep-command-center",
+  "title": "Data Engineering Command Center",
+  "schemaVersion": 41,
+  "editable": true,
+  "timezone": "America/Lima",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "tags": [
+    "edep"
+  ],
+  "links": [
+    {
+      "title": "Airflow",
+      "type": "link",
+      "url": "http://127.0.0.1:8080",
+      "targetBlank": true
+    },
+    {
+      "title": "OpenMetadata",
+      "type": "link",
+      "url": "http://127.0.0.1:8585",
+      "targetBlank": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Ejecuciones por estado",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT status,count(*) AS runs FROM ops_reporting.execution WHERE $__timeFilter(started_at) GROUP BY status"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Salud de la telemetría",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "edep-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "edep-prometheus"
+          },
+          "expr": "up",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Seed confirmado",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT committed_at,counts::text FROM ops_reporting.seed WHERE $__timeFilter(committed_at)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Ejecuciones recientes por malla",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT mesh, state, count(*) AS ejecuciones, max(started_at) AS ultima FROM ops_reporting.mesh WHERE $__timeFilter(started_at) GROUP BY 1,2 ORDER BY 1,2"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Alertas de ejecución",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "edep-postgres-ops"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "h": 9,
+        "w": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "edep-postgres-ops"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT created_at,mesh,dag_id,reason,resolved_at,url FROM ops_reporting.alerts WHERE $__timeFilter(created_at) ORDER BY 1 DESC LIMIT 100"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ]
+}

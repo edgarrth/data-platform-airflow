@@ -1,0 +1,3 @@
+**
+!artifacts/connect/debezium-connector-*-3.7.1.Final-plugin.tar.gz
+!infrastructure/config/cdc/worker.properties

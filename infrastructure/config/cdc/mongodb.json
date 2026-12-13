@@ -1,0 +1,15 @@
+{
+  "connector.class": "io.debezium.connector.mongodb.MongoDbConnector",
+  "tasks.max": "1",
+  "topic.prefix": "cdc.mongo",
+  "mongodb.connection.string": "${file:/run/secrets/cdc-mongo.properties:connection_string}",
+  "database.include.list": "source_disputes",
+  "collection.include.list": "source_disputes\\.(disputes|investigations)",
+  "capture.scope": "database",
+  "capture.target": "source_disputes",
+  "snapshot.mode": "initial",
+  "capture.mode": "change_streams_update_full_with_pre_image",
+  "capture.mode.full.update.type": "post_image",
+  "json.serialization.mode": "extended",
+  "tombstones.on.delete": "true"
+}

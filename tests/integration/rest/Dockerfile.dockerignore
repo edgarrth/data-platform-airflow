@@ -1,0 +1,8 @@
+**
+!artifacts/wheels/axiz_data_engineering-0.1.0-py3-none-any.whl
+!artifacts/wheels/axiz_pipelines-0.1.0-py3-none-any.whl
+!pipelines/dags/ingestion/customer_fx_api_ingestion.py
+!tests/integration/rest/runtime.sh
+!pipelines/dags/ingestion/*.py
+!infrastructure/config/sftp/ingestion.yaml
+!artifacts/crypto-deps/**

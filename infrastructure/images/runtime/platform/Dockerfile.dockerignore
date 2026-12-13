@@ -1,0 +1,11 @@
+**
+!artifacts/platform-deps/**
+!artifacts/wheels/axiz_*-0.1.0-py3-none-any.whl
+!infrastructure/init/**/*.py
+!infrastructure/init/migrations/**/*.sql
+!infrastructure/config/cdc/*.json
+!scripts/lakehouse/catalog.py
+!infrastructure/config/grafana/dashboards/*.json
+!artifacts/excel-deps/**
+!scripts/approve_model.py
+!infrastructure/config/grafana/dashboards/previous.sha256

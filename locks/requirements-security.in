@@ -1,0 +1,4 @@
+# CPython 3.12 en Linux. Misma versión de protobuf que en el lock de Airflow.
+tink==1.16.1
+protobuf==6.33.6
+pytest==8.4.2

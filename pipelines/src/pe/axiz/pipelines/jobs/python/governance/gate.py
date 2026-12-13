@@ -1,0 +1,72 @@
+"""Registro de lecturas de vuelta en el catálogo por release exacta."""
+
+from contextlib import closing
+
+from ..processing.plans import digest
+from .catalog import Catalog
+from .inventory import EDGES, cuts, link, sync
+from .results import contracts, quality
+
+PROCESSES = {"G01": sync, "G02": link, "G03": quality, "G04": contracts}
+
+
+def resolve(db):
+    row = db.execute("""SELECT release_id,snapshots,silver FROM control.gold_candidate
+       WHERE built_at IS NOT NULL ORDER BY built_at DESC LIMIT 1""").fetchone()
+    if not row:
+        return None
+    release, snapshots, inputs = row
+    expected = {
+        "silver." + name: s for item in inputs.values() for name, s in item["snapshots"].items()
+    }
+    expected.update({"gold." + name: s for name, s in snapshots.items()})
+    if cuts(db) != expected:
+        return None
+    return dict(release=str(release), hash=digest(expected).hex(), tables=len(expected))
+
+
+def synchronize(db, code):
+    with closing(Catalog()) as client:
+        result = PROCESSES[code](db, client)
+    return len(result) if isinstance(result, dict) else result
+
+
+def record(db, code, ctx, n, run):
+    if not ctx:
+        return None
+    with db.transaction():
+        if ctx != resolve(db):
+            raise ValueError("Corte de gobierno sustituido")
+        expected = {
+            "G01": ctx["tables"],
+            "G02": len(EDGES),
+            "G03": db.execute("SELECT count(*) FROM control.quality_result").fetchone()[0],
+            "G04": ctx["tables"],
+        }
+        if n != expected[code] or n <= 0:
+            raise ValueError("Falta evidencia de catálogo en " + code)
+        db.execute(
+            """INSERT INTO control.catalog_evidence(release_id,process,snapshot_hash,run_id,verified_count)
+        VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+            (ctx["release"], code, bytes.fromhex(ctx["hash"]), run, n),
+        )
+        if code == "G03":
+            db.execute("""UPDATE control.metadata_outbox SET status='DELIVERED' WHERE event_type='QUALITY_RESULT'
+               AND status='PENDING' AND event_id IN (SELECT evaluation_id FROM control.quality_result)""")
+        if code == "G02":
+            db.execute(
+                """UPDATE control.metadata_outbox SET status='DELIVERED' WHERE event_type='GOLD_CANDIDATE' AND event_id=%s""",
+                (ctx["release"],),
+            )
+    return ctx
+
+
+def verified(db, ctx):
+    if not ctx or resolve(db) != ctx:
+        return False
+    rows = db.execute(
+        """SELECT DISTINCT process FROM control.catalog_evidence WHERE release_id=%s
+        AND snapshot_hash=%s AND verified_at >= clock_timestamp()-interval '24 hours'""",
+        (ctx["release"], bytes.fromhex(ctx["hash"])),
+    ).fetchall()
+    return {r[0] for r in rows} == PROCESSES.keys()

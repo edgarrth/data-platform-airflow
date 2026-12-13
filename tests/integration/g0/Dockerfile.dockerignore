@@ -1,0 +1,8 @@
+**
+!artifacts/wheels/axiz_data_engineering-0.1.0-py3-none-any.whl
+!infrastructure/config/airflow/airflow.cfg
+!infrastructure/config/airflow/pools.json
+!infrastructure/init/airflow-pools.sh
+!tests/performance/airflow/*.py
+!tests/integration/g0/runtime.sh
+!tests/performance/spark/standalone.py

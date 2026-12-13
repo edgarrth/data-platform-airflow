@@ -1,0 +1,13 @@
+case: CRY-SFTP-01
+dataset: settlements
+contract: '2'
+version: '1'
+rules:
+  - {id: DQ6-01, dimension: accuracy, phase: pre_commit, metric: mismatches, max: 0}
+  - {id: DQ6-02, dimension: completeness, phase: pre_commit, metric: missing_cells, max: 0}
+  - {id: DQ6-02-keys, dimension: completeness, phase: pre_commit, metric: missing_keys, max: 0}
+  - {id: DQ6-03, dimension: consistency, phase: pre_commit, metric: violations, max: 0}
+  - {id: DQ6-04, dimension: validity, phase: pre_commit, metric: invalid_values, max: 0}
+  - {id: DQ6-05, dimension: timeliness, phase: pre_commit, metric: wrong_window, max: 0}
+  - {id: DQ6-06, dimension: uniqueness, phase: pre_dedup, metric: duplicate_excess, max: 0, critical: false}
+  - {id: DQ6-06, dimension: uniqueness, phase: post_dedup, metric: conflicting_ids, max: 0}

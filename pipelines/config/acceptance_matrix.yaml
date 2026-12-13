@@ -1,0 +1,2097 @@
+design: '2.13'
+modes:
+- compose
+- host
+final_gate: G6
+criteria:
+- id: AT-01
+  scenario: '`make bootstrap`, arranque integral y `make validate-all` desde cero sin perfiles.'
+  expected: 30 servicios permanentes saludables simultáneamente, init/seed/ready exitosos y un Airflow/OM. G1
+    demuestra el arranque. Sólo G6 acredita el resultado integral del controlador externo.
+  first_check: G1
+  prerequisites:
+  - G0
+  - G5
+- id: AT-02
+  scenario: Ejecutar P01 con múltiples archivos SFTP válidos, un archivo en escritura sobre nombre final y un
+    duplicado.
+  expected: Sólo archivos finalizados; hash coincidente; un commit por identidad; mapping visible.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-03
+  scenario: Ejecutar P02/P03 con SFTP real con directorios fees/adjustments.
+  expected: Copia exacta, XLSX convertido y contrato válido. Validar en P03 el XLSX versionado con referencias
+    de pago, liquidación, moneda y versión.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-04
+  scenario: P04 full + P05 incremental con altas, modificaciones, solapamiento y tombstone.
+  expected: Conteos/valores correctos; checkpoint avanza después del commit; sin filas duplicadas.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-05
+  scenario: P06/P07/P08 con PostgreSQL, MongoDB y API paginada.
+  expected: Datos completos; 429 recuperado con backoff; errores terminales clasificados. En el full P06 demostrar
+    corte conjunto y ausencia de avance parcial si una página falla.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-06
+  scenario: P09 con datos repetidos, campos no tipados y valores confidenciales sintéticos.
+  expected: Normalización y masking verificables; salida y cuarentena correctas.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-07
+  scenario: P10/P11/P14 en Spark local small y prueba Standalone small/medium según RAM.
+  expected: Evidencia de dos workers en escenario Standalone; snapshots Iceberg, Parquet físico válido, conteos
+    y publicación controlada.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-08
+  scenario: Producir pagos Kafka válidos, inválidos, duplicados y tardíos.
+  expected: Eventos válidos materializados; duplicados sin efecto; inválidos en cuarentena; avance de checkpoint.
+    Probar el fixture de §5.4 con productor, Spark y Flink. Distinguir ausencia de referencia, autorización tardía
+    y duplicado.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-09
+  scenario: P13 replay con checkpoint separado.
+  expected: Resultado reproducible sin alterar el stream productivo de la PoC.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-10
+  scenario: 'Outbox de autorización: insertar origen+evento, publicar y simular ack perdido.'
+  expected: Evento puede repetirse en Kafka, pero efecto final único por event_id. Conservar la distinción entre
+    evento de negocio y cambio WAL al reconciliar el mismo pago.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-11
+  scenario: P15/P16/P26 con baseline limpia.
+  expected: Oráculo coincide; Gold Iceberg y serving PostgreSQL certificados, dimensiones/hechos/marts y métricas
+    reales. Con bases de 100 y 200 PEN y un ajuste de +10 a la primera, obtener 110 y 200, total 310 hasta consumo.
+    El ajuste del ejemplo es `INCLUDED` y el neto informado es 110.
+  first_check: G2
+  prerequisites:
+  - G2
+  - G3
+  - G4
+- id: AT-12
+  scenario: Inyectar falla crítica Silver/Gold.
+  expected: Resultado fallido visible en OM, cuarentena o candidato bloqueado; release anterior sigue activa.
+    Verificar el bloqueo con inputs de las rutas de G3 y evidencia real en OpenMetadata al completar G4.
+  first_check: G2
+  prerequisites:
+  - G2
+  - G3
+  - G4
+- id: AT-13
+  scenario: Cambiar una partición Silver y merchant SCD2; ejecutar Gold incremental.
+  expected: Equivalencia full rebuild, particiones no afectadas conservadas, SCD2 sin solape.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-14
+  scenario: P17 export y retry.
+  expected: Archivo remoto verificable, entrega idempotente y ledger de confirmación. Agrupar avisos de R1 y R2
+    de la misma ventana. Entregar ambas en orden con hashes propios y verificar que el saldo vigente sea el de
+    R2. Repetir con dos receptores y comprobar una obligación por cada uno.
+  first_check: G2
+  prerequisites:
+  - G2
+  - G3
+  - G4
+- id: AT-15
+  scenario: P18 reproceso manual de ventana histórica, primero dry-run y luego publish autorizado.
+  expected: Dry-run sin efectos; release nueva reproducible; se mantiene trazabilidad previa. El plan manual de
+    P18 no inicia por sí solo el backfill en dry-run.
+  first_check: G2
+  prerequisites:
+  - G2
+  - G3
+  - G4
+- id: AT-16
+  scenario: G01 inventario de todas las fuentes, capas, Kafka, Lakehouse y warehouse.
+  expected: FQN reales, owners, dominios, tags, diccionario técnico/funcional y contratos completos; sin DB internas.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-17
+  scenario: G02/G04 linaje por cada fuente hasta Gold, columnas y export.
+  expected: Grafo completo visible y consultable; mappings de §9.4, snapshots/releases y evidencia de ejecución.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-18
+  scenario: G03 calidad nativa/externa, frescura, profiler, incidentes.
+  expected: Suites y casos de §9.5 con éxitos y fallos; crítico bloquea publicación; histórico visible en OM.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-19
+  scenario: Consultar Airflow logs/estado y evidencia software en OpenMetadata.
+  expected: Correlación run/batch, tests unit/integration/E2E/security/resilience/performance vinculados al activo/pipeline;
+    sin duplicar resultados de gobierno; métricas en Grafana.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-20
+  scenario: P19 retención y P20 recuperación.
+  expected: Dry-run seguro, borra sólo huérfanos autorizados, conserva activos vigentes; reconcilia ledger/checkpoint.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-21
+  scenario: Pruebas de seguridad.
+  expected: Usuario sin permisos rechazado, secretos no versionados/logueados, host key inválida rechazada, puertos
+    internos no publicados en modo A; publicación humana loopback en modo B y excepciones técnicas de métricas/callbacks
+    con firewall explícito.  Probar scrape permitido desde Prometheus/bridge autorizado y acceso denegado desde
+    otras redes, conforme §14.3. Usar tokens ficticios para verificar autenticación y ausencia del valor en argumentos,
+    trazas y ZIP.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-22
+  scenario: Reiniciar y restaurar snapshot de laboratorio small.
+  expected: Datos y control persistentes, catálogo recuperable, ejecución incremental retoma estado.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-23
+  scenario: 'P21: Iceberg REST CREATE, MERGE, DELETE, schema/partition evolution, time travel y restart Polaris.'
+  expected: Snapshot anterior y actual correctos; catálogo durable; PyIceberg confirma metadata; writer/reader
+    roles diferenciados.
+  first_check: G0
+  prerequisites:
+  - G2
+- id: AT-24
+  scenario: 'P22: Delta sobre RustFS con un único driver; append, MERGE, DELETE, schema evolution y versionAsOf.'
+  expected: '`_delta_log` válido, versiones y resultados coincidentes; si se exige alternativa POSIX, evidencia
+    explícita de limitación y ADR.'
+  first_check: G0
+  prerequisites:
+  - G2
+- id: AT-25
+  scenario: 'P23/P25: DuckDB vs Spark sobre tres variantes del mismo input, incluyendo estado después de delete/update.'
+  expected: Conteos/sumas/hash lógico exactos, reportes de rendimiento y recursos; DuckDB usa interfaces de tabla,
+    no glob interno.
+  first_check: G0
+  prerequisites:
+  - G2
+- id: AT-26
+  scenario: 'P24: mantenimiento de tablas y Parquet en lab.'
+  expected: Compactación/retención verificadas, sin borrar snapshots/versiones protegidas; lectores activos conservan
+    acceso.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-27
+  scenario: 'P26 y G01/G02/G04: Gold Iceberg, PostgreSQL, Delta y Parquet en OM.'
+  expected: Productos, métricas, contratos, tablas, owners, linaje, snapshot/release y certificación verificables.
+  first_check: G4
+  prerequisites:
+  - G2
+  - G3
+  - G4
+- id: AT-28
+  scenario: Preflight y validate-all en laptop con todos los servicios activos.
+  expected: Evidencia puntual recursos y disco; cero OOM no resuelto; prueba de capacidad de §4.1 superada; todos
+    los tests ejecutados; no perfiles, exclusiones ni servicios apagados salvo inyección de fallos. Adjuntar las
+    series de la hora sostenida y separar el ensayo de saturación FT-24 y su recuperación.
+  first_check: G0
+  prerequisites:
+  - G3
+  - G4c
+  - G5
+- id: AT-29
+  scenario: Generación sintética y trazabilidad medallón para todas las fuentes.
+  expected: Seed/oráculo reproducible; Bronze conserva raw y duplicados, Silver limpia y rechaza, Gold nace sólo
+    de Silver; Semantic sólo de Gold certificada; rastreo por claves y manifests.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-30
+  scenario: Gobierno funcional integral y prueba de RBAC.
+  expected: Data products, términos, métricas, owners, SLA, tags, contratos y diccionario visibles; bot/usuario
+    sin privilegios no modifica activos protegidos.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-31
+  scenario: Evaluar todas las dimensiones de calidad, KPI y reconciliación con escenarios incorrectos.
+  expected: Cada regla tiene caso/evidencia, expected rejects/observed coinciden; no nulos críticos, no fanout
+    ni mezclas de moneda; histórico de fallo y recuperación. Comprobar dos ajustes opuestos, duplicado, referencia
+    ambigua, moneda incompatible y conservación por ajuste y moneda.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-32
+  scenario: Reejecutar seed y pipeline completo, ejecutar suite de software.
+  expected: Identidades/resultado lógico estables, sin duplicación; reportes por categoría enlazados desde OM
+    y sin tests saltados no justificados.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-33
+  scenario: Ejecutar los seis procesos Silver con dataset que incluye variaciones de claves, estados, tipos, duplicados
+    y joins.
+  expected: Claves canónicas, tipos, estados, resolución determinista, sin fanout; conteos y cuarentena cuadran;
+    OM muestra las reglas y resultados.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-34
+  scenario: 'SCD1/SCD2 y datos tardíos: cambios de cliente/comercio, cierre, tombstone y reproceso.'
+  expected: Intervalos sin solape, una versión vigente, as-of correcto en Gold, full vs incremental equivalente.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-35
+  scenario: P27 y cinco fuentes integradas con seed común.
+  expected: Disputas Silver derivadas de MongoDB y pagos; linaje de las cinco fuentes, fees/adjustments por SFTP;
+    ninguna dependencia de fuentes eliminadas.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-36
+  scenario: 'P28/P29: publicación de las siete vistas semánticas originales de negocio desde una release Gold
+    certificada (las tres vistas ML adicionales se prueban en AT-117).'
+  expected: Vistas con filas reales, grain/columns/lineage, versión y ledger consistentes, sin tablas precargadas
+    por generador.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-37
+  scenario: Ejecutar al menos 16 consultas verificadas (incluye casos negativos).
+  expected: Resultados independientes correctos; ratios, moneda, no fanout, distincts, fechas, cero denominador;
+    solicitudes ambiguas/indebidas detectadas según contrato.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-38
+  scenario: Intentar escribir, consultar tablas internas/raw y bypass de allowlist con SQL de prueba.
+  expected: Roles DB y guard rechazan, timeout y límite operativos, ningún dato privado retornado; evidencia asociada
+    en OM.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-39
+  scenario: Registrar semántica funcional y técnica en OM, consumir contexto con token de lectura.
+  expected: Vistas, métricas, contratos, sinónimos, relaciones, owners, freshness, certificación, linaje y pruebas/evidencia
+    visibles según API soportada, sin duplicados.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-40
+  scenario: Publicar segunda release con cambio compatible y simular fallo/rollback.
+  expected: Release anterior disponible, sin mezclar SQL/metadata/Gold, compatibilidad y recuperación demostradas;
+    versión incompatible no publicada sin migración.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-41
+  scenario: Verificar tres instancias PostgreSQL, roles, volúmenes y seis bases de aplicación; reiniciar la fuente
+    y Airflow por separado.
+  expected: Metadatos, warehouse y fuente aislados; grants cruzados denegados; OM/Polaris persistentes en plataforma.
+  first_check: G0
+  prerequisites:
+  - G0
+- id: AT-42
+  scenario: Probar REST interoperable con Spark, DuckDB y PyIceberg; lectura/escritura controlada en lab y reinicio
+    de Polaris (§7.6.2a).
+  expected: Misma tabla/snapshot, lecturas después de cambios y escrituras lab verificadas; sin bypass de catálogo,
+    permisos probados.
+  first_check: G0
+  prerequisites:
+  - G0
+- id: AT-43
+  scenario: Inspeccionar vistas PostgreSQL, dependencias y filas antes/después de P28/P29, rollback.
+  expected: Las siete vistas originales y las tres vistas ML cuando corresponda a la etapa AT-117 son ordinarias
+    y referencian Gold existente; `semantic.release_context` se comprueba separadamente como vista técnica; cero
+    segunda copia de filas Gold, rollback correcto.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-44
+  scenario: Compilar consultas estructuradas para ocho KPIs, casos permitidos y rechazados; comparar SQL directo
+    y oráculo.
+  expected: Métricas y dimensiones correctas, ratios ponderados, sin fanout; rechazo de combinaciones no soportadas
+    y release desalineada.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-45
+  scenario: Ejecutar baseline, segunda ventana incremental, escenarios adversos y corrección desde las cinco fuentes
+    con cobertura §10.7.9.
+  expected: Cada vista/KPI/relación tiene evidencia del camino real, full vs incremental equivalente, pruebas/linaje
+    OM, no tablas destino presembradas.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-46
+  scenario: Validar autoridad Polaris y gobierno OM; commit y reinicio Polaris, inventario OM con snapshot real,
+    falla de cada catálogo y recuperación.
+  expected: Polaris confirma el commit, OM registra el snapshot correcto; no bypass de JDBC, no publicar una release
+    nueva con gobierno desalineado.
+  first_check: G0
+  prerequisites:
+  - G2
+  - G3
+  - G4
+- id: AT-47
+  scenario: Validar/importar/exportar/describe/plan modelos de cinco dominios, descubrir métricas/dimensiones
+    compatibles y probar drift (columnas, tipos, ciclos, grain, sinónimos).
+  expected: CLI reproducible, cobertura SEM-01–04/14–15, error explícito sin publicar modelo inválido; no dependencias
+    de Snowflake.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-48
+  scenario: Ejercitar métricas derivadas multi-fact, ratios, distintas, semi/no aditividad, cambios SCD2 y joins
+    temporales.
+  expected: Resultados exactos frente a oráculo, sin fanout; incompatibilidades rechazadas, SEM-02/04–06.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-49
+  scenario: Ejecutar rank, running total, ventana calendario, LOD fixed/include/exclude y parámetros del §10.7.8b.
+  expected: Resultados correctos con empates, granularidad, periodos vacíos y monedas; parámetros inválidos rechazados,
+    SEM-07–08.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-50
+  scenario: Buscar valores de dimensiones, validar aliases, reglas de aclaración, instrucciones, consultas verificadas
+    ES/EN y metadata de aprobación.
+  expected: Valores se obtienen de Gold certificado, ambigüedades retornan error; no PII ni SQL libre; SEM-09–13.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-51
+  scenario: Consultar por OM UI/API los modelos, tablas lógicas, relaciones, KPIs, contratos, pruebas, roles,
+    linaje, versiones y referencias de evidencia; comparar con manifiesto.
+  expected: Cobertura SEM-01–18, mecanismos nativos o representación explícita documentada y recuperable, sin
+    catálogo paralelo ni datos ficticios.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-52
+  scenario: Simular bypass por SQL, private helpers, columnas no autorizadas, CTE, funciones y roles; validar
+    permisos, freshness, hashes, pin y rollback.
+  expected: SQL read-only controlado y contexto público mínimo; deny por defecto, no elevación de permisos ni
+    filas duplicadas, SEM-11/17–18.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-53
+  scenario: Ejecutar flujo integral de fuentes a todos los escenarios semánticos, segunda release y rollback;
+    verificar imágenes, código, configuración, tráfico y dependencias de ejecución.
+  expected: Todo local, sin cuenta, licencia, SDK o llamada a Snowflake/Horizon/Cortex, sin nuevos servicios ni
+    materialización Semantic; cobertura real con oráculo y evidencia OM.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-54
+  scenario: Extraer el ZIP candidato en un directorio Linux nuevo; ejecutar preflight y build de bases.
+  expected: Estructura raíz, paquetes `pe.axiz`, wheels e imágenes construidos; locks/digests verificables; sin
+    secretos, stubs ni rutas absolutas del autor.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-55
+  scenario: '`docker compose ... up --build` en primer plano con volúmenes nuevos.'
+  expected: 30 servicios permanentes, 6 jobs de arranque exitosos, seed de cinco fuentes y ready automático, rutas
+    impresas una vez; sin `profiles`, sin `-d`.
+  first_check: G0
+  prerequisites:
+  - G0
+- id: AT-56
+  scenario: Parar preservando volúmenes, repetir `up --no-build`.
+  expected: Reutilización de imágenes base/derivadas y del manifest seed; no descarga/reinstalación de dependencias
+    en runtime ni duplicación de datos/eventos, mismos resultados de negocio.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-57
+  scenario: Modo host con Conda + infraestructura Compose según §14.3.
+  expected: Mismas versiones, SDK y contratos, Airflow Celery real en host, dos workers Spark registrados, cinco
+    fuentes, OM y Polaris; mismo resultado funcional y cobertura semántica; sin procesos huérfanos al detener.
+  first_check: G0
+  prerequisites:
+  - G0
+- id: AT-58
+  scenario: Ejecutar cobertura de patrones Airflow §4.4 en DAGs reales.
+  expected: Evidencia de TaskFlow, providers, mapping, TaskGroup, deferral/reschedule, Assets, backfill, branching,
+    trigger rules, pools, colas, parámetros, retry y timeouts; DAGs sin errores de import y sin I/O en parseo.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-59
+  scenario: Contrastar `.env.example` con Compose/código y ejecutar casos inválidos.
+  expected: Todas las propiedades configurables documentadas en español; valores válidos por defecto, secretos
+    fuera del ZIP, configuración inválida rechazada antes de arranque.
+  first_check: G0
+  prerequisites:
+  - G0
+- id: AT-60
+  scenario: Ejecutar migraciones y seed en base nueva, existente y fallo parcial.
+  expected: Un único mecanismo de migración por DB, sin Flyway duplicado; checksums y recuperación, seed idempotente
+    y no destructivo, cinco fuentes cargadas.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-61
+  scenario: Inspeccionar logs saludables durante 5 min e inducir fallo de probe.
+  expected: Sin spam de probes exitosos propios, healthchecks conservados; errores visibles. Limitaciones de upstream
+    explicitadas.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-62
+  scenario: Ejecutar README de inicio a fin en Fedora WSL2, ambos modos.
+  expected: Un README raíz, subtítulos no numerados, comandos desde raíz, Bash Linux, ejemplos curl/SQL y rutas
+    verdaderas, flujo de datos sin pasos ocultos. Ejecutar ambos curl con cabecera por stdin y verificar limpieza
+    de archivos efímeros incluso ante error.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-63
+  scenario: '`make validate-all` sobre release limpia.'
+  expected: Lint, format, tipos, compileall, pip check, import/graph DAGs, 50 DAGs y SEM-01–18, calidad, mallas/alertas
+    y seguridad, todos los AT/FT ejecutables con estado real; retorno no cero ante fallo; stress opcional separado.
+    La prueba de la suite no se invoca recursivamente a sí misma. El controlador externo debe detectar la ausencia
+    inducida de evidencia obligatoria en una copia del informe.
+  first_check: G6
+  prerequisites:
+  - G5
+- id: AT-64
+  scenario: Verificar locks frente a releases/matrices oficiales y reproducir instalación.
+  expected: Versiones estables más recientes compatibles, excepciones justificadas y reproducibilidad, sin `latest`,
+    sin dependencia/licencia Snowflake ni runtime adicional innecesario.
+  first_check: G0
+  prerequisites:
+  - G0
+- id: AT-65
+  scenario: Verificar empaquetado y extracción del ZIP candidato, checksums y evidencias antes de certificar G6.
+  expected: Paquete importable, README único, scripts, datasets y contratos, manifiesto de resultados reales;
+    extracción limpia y smoke test, no datos precalculados ni reportes falsos.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-66
+  scenario: Inventario UI/API tras arranque.
+  expected: Exactamente 50 DAGs de plataforma (sin examples), nueve tags de malla, horarios/next run cuando aplica,
+    último estado e historial; O01 muestra estado y enlace por DAG; todos los servicios activos.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-67
+  scenario: Ejecutar dos intervalos reales P05 y un cron de maestros P06.
+  expected: '`scheduled` real, ventanas/queued/start/end coherentes y próxima ejecución visible; no POST manual
+    como sustituto. Verificar que sólo los runs ordinarios de P05 lean y actualicen su cursor live. Contrastar
+    con el run histórico de AT-77.'
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-68
+  scenario: P06 con fuentes paginadas y P01 con al menos dos archivos nuevos; dos heavy jobs listos.
+  expected: Dos task instances se solapan por timestamps, fan-in posterior, mapping visible, segundo heavy espera
+    slot; cero OOM/no doble commit. Durante un full insertar cliente y tarjeta en una transacción. La fuente la
+    acepta, ninguno aparece en ese corte y ambos aparecen en el siguiente. Interrumpir el full y verificar que
+    no queda slot ni avance parcial.
+  first_check: G0
+  prerequisites:
+  - G3
+  - G4c
+  - G5
+- id: AT-69
+  scenario: Inyectar archivo en escritura sobre nombre final, archivo tardío, duplicado, archivo corrupto; P30
+    y P01.
+  expected: Sensor deferred/reschedule y slot libre, evento Asset por novedad real, DAG disparado, sin admisión
+    prematura de parcial ni duplicado; cuarentena y alerta si crítico.
+  first_check: G0
+  prerequisites:
+  - G0
+- id: AT-70
+  scenario: Generar pagos Kafka y cerrar ventana Bronze.
+  expected: P31 run disparado por AssetWatcher Kafka, trace event/manifest y P14 real; Spark offsets independientes,
+    repetición sin doble commit. Probar también un aviso CDC sin evento de pago adicional (§6.3). Cerrar una ventana
+    por tiempo sin registros nuevos y otra por volumen, y procesar juntas dos pendientes. Interrumpir entre el
+    commit raw y el cierre y verificar una sola aplicación en Silver. Medir la ronda completa de §6.3 con Gold
+    y ML activos, ráfaga, tasas por dataset, ocupación del slot compartido, antigüedad del pendiente y tiempo
+    de vaciado.
+  first_check: G0
+  prerequisites:
+  - G3
+  - G4c
+  - G5
+- id: AT-71
+  scenario: Producir Assets AND con dos ventanas incompatibles y luego inputs completos; probar OR y P01 híbrido.
+  expected: UI Asset graph productor/consumidor, no mezcla de ventanas ni deadlock; se comprueban schedules por
+    evento y por cron, ambos sin intervención manual. `WindowResolver` produce la misma ventana para el mismo
+    input en cron, Asset y recuperación; probar medianoche Lima/UTC, Asset sin fecha lógica y ausencia de rangos
+    vacíos no intencionales. Conservar el AND nativo y recuperar una revisión aislada con las demás entradas vigentes.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-72
+  scenario: Fallar calidad crítica y ejecutar branch de duplicado/lote vacío.
+  expected: Graph/Grid muestra `failed`, downstream bloqueado, skips legítimos, run no falsamente verde; OM y
+    release anterior consistentes.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-73
+  scenario: Provocar fallo transitorio y definitivo, recuperar con retry/Clear y verificar.
+  expected: Estados, intentos y logs reales en UI, alertas según política, sin duplicación; historial conserva
+    fallo y recuperación.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-74
+  scenario: Configurar Variable de alertas por malla/DAG/tarea en UI, ejecutar escenario negativo.
+  expected: Validación y precedencia, cambio efectivo sin editar DAG, RBAC, `alert_id` y versión; receptor local
+    devuelve ack persistente.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-75
+  scenario: Probar retraso, timeout y ventana sin run por ausencia de Asset.
+  expected: O01 detecta deadline/falta de dato aun sin callback, alerta de ventana y posterior cierre; Deadline
+    Alerts experimental sólo si soportado en G0.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-76
+  scenario: Fallar receptor, repetir envío y cambiar estado manualmente desde UI.
+  expected: Outbox retry/ack idempotente, reconciliación API no presupone callback; alerta visible en O01 con
+    causa y estado, sin recursion ni falso éxito.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-77
+  scenario: Ejecutar manual parametrizado P18 y backfill nativo de P05 de al menos dos intervalos.
+  expected: Historial distingue tipos de run, ventanas y parámetros; no datos duplicados, evidencia de rollback/commit.
+    Adelantar el cursor ordinario de P05. Contrastar dos manifests históricos distintos con el oráculo, rechazar
+    uno ausente y verificar que cursor y Assets ordinarios no cambian.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-78
+  scenario: Ejecutar `make demo-mesh` sobre escenario limpio y negativo, incluyendo todos los horarios/eventos.
+  expected: Mallas conectadas de fuentes a Semantic; estados/timestamps/eventos reales y resultados oráculo, alertas,
+    calidad OM; no mocks ni precarga de capas.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-79
+  scenario: Comprobar Home/Dags, Graph/Grid, Run/Timeline, Assets, O01 y Variables con navegador en G6.
+  expected: Capturas reales de historial positivo/negativo, dependencias y configuración, rutas verificadas y
+    pasos en README único; con enlaces verificables desde Grafana.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-80
+  scenario: Repetir AT-66–79 en modo Compose y host.
+  expected: Misma semántica, disparos reales, cuatro slots globales con dos ligeros, prueba de capacidad de §4.1
+    en ambos modos, alertas locales y presupuestos; con los cinco servicios de observabilidad y sin perfiles;
+    suite falla si se omite un escenario obligatorio. Conservar por modalidad las cadencias, el máximo entre observaciones
+    por ruta, p95 y p99 de demora, la ocupación, las colas y la recuperación de §§4.1 y 6.3.
+  first_check: G0
+  prerequisites:
+  - G3
+  - G4c
+  - G5
+- id: AT-81
+  scenario: Validar los 50 DAGs importados y contratos `dag_task_contracts.yaml` contra DAG serializado/API.
+  expected: Tareas y aristas reales, TaskGroups, tipos, triggers, schedule, pools, retries y outputs; todos los
+    DAGs tienen múltiples tareas significativas; no stubs, ciclos ni tareas vacías decorativas.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-82
+  scenario: Ejecutar P06 y visualizar Graph expandido/colapsado y Run timeline.
+  expected: Dos extracciones de maestros se solapan; fan-in inicia tras todas las ramas obligatorias; manifests/cursors
+    y Asset de salida son correctos.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-83
+  scenario: Ejecutar P01 con tres archivos reales y un archivo tardío.
+  expected: Mapping muestra índices y resultados independientes, sensor diferible en espera real cuando aplica,
+    fan-in correcto; retry selectivo y no duplicación.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-84
+  scenario: Ejecutar P05/P19 ramas y P11/P15 gates de dependencia.
+  expected: Skips normales visibles, joins con trigger rules correctas, fallo crítico no enmascarado por cleanup;
+    publicaciones bloqueadas y no-data diferenciado.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: AT-85
+  scenario: Verificar P31/P14 y P15/P16/P26/P28/P29 por Assets y graph overlay.
+  expected: Eventos reales, correlación de ventanas y versiones, dependencia inter-DAG visible; cada consumidor
+    valida manifest/commit, no super-DAG ni trigger manual sustituto.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-86
+  scenario: Ejecutar dos Spark jobs pesados y tareas ligeras; inspeccionar pool y timeline.
+  expected: Heavy_compute garantiza exclusión; tareas ligeras solapadas cuando disponibles; distinguir duración
+    real, espera y falta de datos.
+  first_check: G0
+  prerequisites:
+  - G5
+- id: AT-87
+  scenario: Recorrer guion §11.5 y exportar evidencia de Graph/Grid/Run/Assets/O01.
+  expected: Historial genuino de estados positivos, negativos, reintento, manual, cron, backfill y eventos; evidencia
+    enlazada a alertas, OM y ledger, datos sintéticos/oráculo coherentes.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-88
+  scenario: Repetir AT-81–87 en ambas modalidades y verificar inventario/README.
+  expected: Mismas 50 definiciones y nueve grupos funcionales, 30 servicios permanentes con Grafana y sin perfiles;
+    suite falla ante omisión o falso estado.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-89
+  scenario: Arranque integral de los 30 servicios y aprovisionamiento.
+  expected: Dos datasources Grafana, nueve UIDs, 24h por defecto, rutas disponibles y 6 init exitosos, sin perfiles;
+    no datasource al metastore Airflow.
+  first_check: G0
+  prerequisites:
+  - G5
+- id: AT-90
+  scenario: Selector relativo/absoluto y variables de todos los dashboards.
+  expected: 1h/24h/intervalo histórico cambia resultados esperados contra SQL/PromQL; filtros y enlaces preservados,
+    datos ausentes no se simulan.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-91
+  scenario: Command Center y Timeline durante paralelismo y fallo real.
+  expected: Conteos, tiempos, estado y enlaces coinciden con API pública; intervalos previstos no fingidos como
+    ejecutados.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-92
+  scenario: Freshness/SLA, archivo tardío y release semántica vencida.
+  expected: Watermark/deadline reales y alerta de degradación; recuperación comprobada.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-93
+  scenario: 'Airflow Health: pools y scheduler, pérdida de heartbeat.'
+  expected: Saturación medible, alerta independiente de Airflow; recuperación después de restaurar scheduler.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-94
+  scenario: Quality dashboard y fallo crítico de Silver.
+  expected: Resultados coinciden con OM, enlace a test/activo y bloqueo de publicación, correo de fallo.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-95
+  scenario: 'Kafka/Streaming: backlog y recuperación.'
+  expected: Lag/offsets reales, throughput, checkpoint age, reducción de backlog, alerta al superar ventana.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-96
+  scenario: 'Spark/Lakehouse: ejecución distribuida y benchmark.'
+  expected: Métricas Spark y estadísticas Iceberg/formatos concuerdan con evidencia, mantenimiento y latencia
+    medidos.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-97
+  scenario: Infrastructure Health y WSL.
+  expected: CPU/RAM/I/O reales por servicio donde soportado, límites/probes, cAdvisor con permisos aprobados,
+    medir sobrecarga.
+  first_check: G0
+  prerequisites:
+  - G5
+- id: AT-98
+  scenario: Alerting editable y persistente.
+  expected: Contact point `edep-ops-email` con destinatario configurado, edición de umbral/destino vía UI, no
+    sobrescritura tras restart, política y agrupación verificadas.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-99
+  scenario: Envío SMTP local de fallo/degradación/resolved.
+  expected: Mailpit recibe mensaje To configurado en `EDEP_ALERT_TO`, asunto, severidad y enlaces, dedup/rate limit; no afirmar
+    entrega Gmail. SMTP real se valida sólo si está configurado y autorizado.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-100
+  scenario: Ejecutar toda la demo de observabilidad en modos A/B.
+  expected: Dashboards, alertas y evidencia con telemetría real, seis jobs de inicio, 30 servicios lógicos (apps
+    en host en modo B); `make demo-monitoring`, `make test-alerts` y `make validate-all` integrados.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-101
+  scenario: Generar históricos ML de cinco fuentes con labels y eventos tardíos.
+  expected: Coherencia causal, cobertura por clase/cohorte, manifests; ninguna precarga de features, modelos,
+    scores o resultados finales.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-102
+  scenario: Procesar Bronze→Silver→Gold ML.
+  expected: Contratos, SCD/as-of, reconciliación, snapshots y linaje; M01 consume Gold certificado.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-103
+  scenario: Leakage y split temporal.
+  expected: Rechazo de feature futura, embargo por horizonte, no fitting sobre test, holdout y eval semanales
+    fuera de muestra.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-104
+  scenario: Ejecutar M02/M03/M04 bajo demanda.
+  expected: Tres artefactos entrenados reales, reproducibilidad dentro de tolerancia, métricas calculadas, manifest/hash/entorno;
+    schedule None.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-105
+  scenario: Validación independiente M05.
+  expected: Pruebas predictivas, calibración, equidad, stress, seguridad y explicabilidad; baseline y candidato
+    inferior rechazado; no activación.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-106
+  scenario: Promoción/rollback M06.
+  expected: Approval de rol distinto, CAS idempotente, activo y anterior verificables; no aprobar rechazado.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-107
+  scenario: M07 scoring de versiones activas.
+  expected: '`predict_proba` válido, predicción original identificable, version/hash/threshold/t0, duplicados
+    controlados.'
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-108
+  scenario: M08 cron semanal real y ejecución histórica.
+  expected: Próximo horario lunes 06:00 Lima, al menos seis evaluaciones/cohortes maduras reales, hash del artefacto
+    y puntero sin cambios, ningún fit.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-109
+  scenario: Ground truth y label delay.
+  expected: Join predicción/outcome correcto, pendientes y censurados excluidos, coverage, versión de label y
+    revisiones; no falsos negativos.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-110
+  scenario: Métricas predictivas/calibración.
+  expected: AUC/AP/Gini/KS/F1, Brier/log loss, matriz y bins contrastados con oráculo y fixtures independientes;
+    NULL si insuficiente.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-111
+  scenario: M09 drift diario.
+  expected: PSI baseline, drift de feature/score, estabilidad y cambios reales; no inferencia de deterioro predictivo
+    sin labels, ningún fit.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-112
+  scenario: Concept drift y degradación.
+  expected: Cambio causal generado en fuente y procesado, métrica real cruza política de demo; M08 SUCCESS con
+    modelo DEGRADED/CRITICAL, sin reentrenamiento.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-113
+  scenario: OpenMetadata ML.
+  expected: Tres entidades ML Model, algoritmo/features/sources/owners/artefacto/versión activa, último estado,
+    métricas, evidencias y enlace Grafana.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-114
+  scenario: Linaje ML E2E.
+  expected: Fuentes→capas→features→modelo→predicciones→evaluaciones→activos de reporting/semantic, references
+    de snapshots.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-115
+  scenario: Dashboard 9 aprovisionado.
+  expected: Todos los paneles §13.6 con queries reales, 24h inicial, último estado aun sin evaluación reciente,
+    histórico filtrable, 7/30/90d, links.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-116
+  scenario: Alertas ML.
+  expected: Distinción error técnico/health/drift/overdue/insuficiencia, correo en Mailpit al contacto configurado,
+    dedup y recuperación; SMTP real sólo si autorizado.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-117
+  scenario: Semantic Serving de riesgo.
+  expected: Tres vistas de agregados certificados derivadas de outputs reales, fórmulas y consultas verificadas,
+    sin duplicación semántica ni exposición individual.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-118
+  scenario: Graph/Grid/Assets de diez DAGs.
+  expected: Topologías, mapping/branches, schedule, evidencias, rechazo/candidato/validación semanal independiente,
+    tags e inventario de los 50 DAGs vigentes.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-119
+  scenario: Persistencia y retención ML.
+  expected: Históricos ≥365d configurables, hashes protegidos, pruebas de permisos y recuperación, no pérdida
+    al reiniciar.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-120
+  scenario: '`make demo-ml`, `make test-models`, `make validate-all`, modos A/B.'
+  expected: Tres modelos y nueve dashboards, 50 DAGs, 30 servicios, sin perfiles; evidencia real, build/compile/lint/locks/README
+    y ZIP verificables.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-121
+  scenario: Contrato y migración SQL del dashboard ML, seed vacío.
+  expected: Schemas, vistas e índices reales; modelos sin evaluación pendientes/NoData legítimo; aprovisionamiento
+    de dos UIDs; no se fabrican métricas ni se entrena en startup.
+  first_check: G0
+  prerequisites:
+  - G4c
+- id: AT-122
+  scenario: Datasource PostgreSQL read-only y aislamiento.
+  expected: Grafana conecta a postgres-platform/platform_control; reader consulta sólo vistas autorizadas; denegar
+    DML/DDL, tablas base, otras DB y scores individuales; secreto ausente de logs/ZIP.
+  first_check: G0
+  prerequisites:
+  - G4c
+- id: AT-123
+  scenario: Reconciliar evaluación end-to-end.
+  expected: Valores, unidad, versión, policy, cohorte, revisión y evaluation_id coinciden entre evidencia Python,
+    PostgreSQL, consulta Grafana y ficha OM tras sync; prueba para tres modelos y paneles requeridos. Comparar
+    canal, segmento, revisión y disponibilidad real en reporting con el manifest de M08.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-124
+  scenario: Actualización semanal y drift independientes.
+  expected: M08 commit visible en Grafana en ≤2 refrescos saludables; M09 cambia drift sin modificar AUC, hash
+    de artefacto/puntero/threshold inmutables; reintentos y correcciones trazables.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-125
+  scenario: Selector temporal y último estado as-of.
+  expected: 24h muestra último resultado fechado aun con histórico vacío; rangos 7/30/90d/absoluto, modo cohorte
+    vs evaluación, versión nueva/rollback, no mostrar resultado futuro ni estado sano vencido. Cohorte cerrada
+    el día 1, cálculo el 3, publicación el 4, sustitución el 10. A los cortes de los días 2 y 3 no hay valor,
+    el día 5 sólo la revisión inicial y en el instante de sustitución sólo la nueva. Estas fechas usan un fixture
+    aislado con reloj inyectado. Las métricas, curvas, explicaciones y validaciones coinciden en cada corte. Completar
+    con una publicación y una sustitución reales en PostgreSQL y Grafana.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-126
+  scenario: Paneles históricos, curvas y filtros.
+  expected: SQL/JSON versionados consistentes; métricas/curvas/SHAP/segmento/coverage correctos; N/A sin clases,
+    sin mezclar cohortes ni promediar AUC/percentiles; retención ML ≥365d. Ejecutar el SQL de los dos modos en
+    PostgreSQL desde Grafana. Mantener ambos predicados de vigencia y separar segmentos y canales.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-127
+  scenario: Telemetría Prometheus de inferencia.
+  expected: Métricas y nombres reales, histogramas y unidades verificados, cardinalidad acotada, 7d separado de
+    PG, flush y ausencia de señales manejados sin 0 ficticio.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-128
+  scenario: Reglas de alertas ML con señal durable.
+  expected: Condición SQL vigente evaluable aun si evidencia tiene una semana; incidentes M08 SUCCESS+CRITICAL
+    y FAILED distinguidos, NULL/Error y recovery verificados, correo único en Mailpit, sin fit.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-129
+  scenario: README de integración y diagnóstico ejecutable.
+  expected: Sección §14.7.1 íntegra, comandos desde raíz Fedora, ejemplos SQL/API reales y response redactado,
+    rutas/UIDs/permisos/retención, filtros y SMTP; reproducir en ambos modos desde README.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-130
+  scenario: Auditoría de cobertura y release.
+  expected: Trazabilidad §19 y baseline v2.0; 50 DAGs, SEM-01–18, nueve dashboards, 30 servicios, pruebas anteriores
+    y nuevas; `make validate-all` y evidencia de ZIP, ningún requisito obligatorio se elimina silenciosamente.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-131
+  scenario: 'G0: compatibilidad RTM real Kafka→Kafka y versión fijada.'
+  expected: Trigger `realTime`, output update, allowlist habilitada, checkpoint y salida previa al límite; Spark/Python/JARs
+    locks, Iceberg/Delta y ambos modos de despliegue verificados.
+  first_check: G0
+  prerequisites:
+  - G3
+- id: AT-132
+  scenario: Validar separación de planos y recursos.
+  expected: Microbatch live, dos jobs Flink live en cluster Session y RTM stateless finito con slots/cores/checkpoints
+    independientes; sin starvation/OOM, 30 servicios sin perfiles.
+  first_check: G0
+  prerequisites:
+  - G3
+- id: AT-133
+  scenario: Enriquecimiento operacional Flink y RTM stateless lab.
+  expected: Features/reference snapshot as-of, parsing y no evaluable válidos; ausencia de leakage, rechazo de
+    referencia futura; lookup lab soportado.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-134
+  scenario: Scoring fraude real tras aprobación M06.
+  expected: Paridad contra sklearn con tolerancia registrada y mismo threshold; versión/hash verificables, no
+    fit ni score fabricado. Versionar la regla de tolerancia y sus parámetros para reproducir la comparación de
+    §10.8.5.
+  first_check: G0
+  prerequisites:
+  - G3
+  - G4c
+- id: AT-135
+  scenario: Publicación Kafka de señales y retorno Bronze→predicciones.
+  expected: Ledger, dedup (prediction_id, revision) y señales por identidad y revisión, eventos raw preservados,
+    M07 con tabla/snapshot `silver.risk_predictions`, rechazo y quality gate, posterior `gold_ml.predictions`,
+    índice y linaje OM; no doble conteo M08 ni salto de Silver. Probar una predicción válida y otra inválida desde
+    Kafka raw. Reempaquetar un score en otro manifest. Verificar un único elegible por identidad y canal en M08,
+    con historial reproducible. Reenviar dos scores que cruzan el umbral, en ambos órdenes. En los dos casos queda
+    la misma disputa, sin doble conteo ni elección automática, y M08 informa la exclusión. Validar equivalencia
+    para la pareja compatible y disputa para las seis permutaciones de §10.8.5, en uno y varios lotes. Probar
+    también el límite exacto de tolerancia, una decisión distinta dentro de tolerancia, referencias de features
+    incompatibles y un hash inválido. Comprobar el representante sólo entre equivalentes y la exclusión única
+    por canal.
+  first_check: G3
+  prerequisites:
+  - G3
+  - G4c
+- id: AT-136
+  scenario: 'Estado continuo Flink: dedup, velocidad y KPI por ventana (sustituye ensayo stateful RTM).'
+  expected: Keyed state, timers, watermark, updates por clave/revisión y late data comprobados; no sumar updates
+    ni alterar Gold por datos lab; conservar comparación microbatch cuando equivalente.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-137
+  scenario: Microbatch avanzado.
+  expected: Join autorización/pago con watermark, estado acotado, replay AvailableNow, dedup y late-arrival/reproceso;
+    comprobar contra batch. Verificar correlación del fixture de pago y autorización tardía sin clasificar la
+    demora como mensaje inválido.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-138
+  scenario: Benchmark reproducible P13.
+  expected: Misma carga/plan compatible/sink, 3 repeticiones, muestras y latencias p50/p95/p99, throughput, recursos,
+    lag, checkpoint y recuperación con evidencia; resultados reales y limitaciones declaradas. Usar vectores de
+    referencia para comparar bytes de clave e inputs entre motores.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-139
+  scenario: Actualización y rollback Flink por release aprobada.
+  expected: Savepoint/checkpoint, frontera offsets/generación durable, paridad, no predicción de versión errónea;
+    PENDING_MODEL previo, cero entrenamiento automático.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-140
+  scenario: Dashboards existentes con selector temporal.
+  expected: SQL/PromQL, métricas y estados reales por modo, fuente y unidad, 24h por defecto, filtros, enlaces
+    y recuperación; no datos ficticios.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-141
+  scenario: Alertas operativas Flink/Spark microbatch y RTM durante ensayo.
+  expected: Mailpit recibe fallo/degradación y recovery; NoData/idle/pending distintos, Grafana emisor único,
+    sin correo por señal de fraude.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-142
+  scenario: README, demo y trazabilidad.
+  expected: '`make demo-streaming`, `make test-streaming`, `make validate-all` desde raíz, cobertura en ambos
+    modos de despliegue, todos AT/FT/IDs anteriores actualizados, Spark y Flink reales, sin stubs.'
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-143
+  scenario: Compatibilidad OM Community y prioridad nativa.
+  expected: Matriz real API/licencia/entidad/ejecutor; catálogo, contracts, profiler, tests nativos y externos,
+    roles, Insights sin segunda instancia Airflow; evidencia G0.
+  first_check: G0
+  prerequisites:
+  - G4
+- id: AT-144
+  scenario: Cobertura DAMA y metadatos de PPT.
+  expected: 11 áreas mapeadas; diccionario por activo/campo, longitud/default aplicables, timestamps origen/destino,
+    frecuencia negocio/técnica y perfiles consumidores; distinguir desconocido y N/A.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-145
+  scenario: Arquetipos, taxonomía y CDE.
+  expected: Contratos y jerarquías aprobados, owners, metadata 100% CDE, clasificación revisada, linaje real y
+    bloqueo de certificación sin cobertura.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-146
+  scenario: Siete familias y 16 checks del taller.
+  expected: DQ-PPT-01–16 con positivo/negativo real, tests de tabla y SQL, casos geográficos sintéticos y fallback
+    local documentado, nativo prioritario y resultados OM.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-147
+  scenario: Nueve dimensiones/controles y calidad ponderada.
+  expected: Denominadores/coverage, pesos aprobados, N/A/UNKNOWN, control availability/traceability, score reproducible,
+    fallo crítico bloquea incluso con score alto.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-148
+  scenario: Data Insights nativo.
+  expected: Workflow soportado, goals/coverage real, filtros/actividad según release, reconciliar inventario esperado;
+    ningún panel ficticio ni nuevo servidor.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-149
+  scenario: RACI, aprobación y cambios.
+  expected: Actores separados, rechazo de autoaprobación, prueba RBAC OM y permisos efectivos externos, registro
+    de riesgo/control y decisiones recuperables.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-150
+  scenario: Incidente y recuperación.
+  expected: Regla crítica fallida, evidencia, responsable, corrección/replay, cierre con nueva validación, histórico
+    y correo único Grafana.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-151
+  scenario: Model Cards, Feature Registry y riesgo.
+  expected: Tres modelos completos, features as-of, modelo/artefacto/release/histórico y evaluación de impacto
+    en OM, sin MLflow ni nuevo servidor.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-152
+  scenario: Cambio semántico de monthly_income.
+  expected: Linaje/impacto y contract gate, caso aislado de drift y pérdida predictiva medida con outcomes maduros,
+    caso drift sin degradación, alerta y contingencia; hash activo no cambia por M08/M09.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: AT-153
+  scenario: Documentación y demo de gobierno.
+  expected: '`make demo-governance`, `make test-governance` y `make validate-all`, README único con rutas UI/API,
+    tests, políticas, datos sintéticos y evidencia de ambas modalidades.'
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-154
+  scenario: Conservación del alcance v2.2.
+  expected: Todos los DAGs, SEM, dashboards, decisiones, AT-01–142, FT-01–44, STD-01–74 y requisitos vigentes
+    preservados; manifest y trazabilidad DAMA actualizados.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-155
+  scenario: Mapeo DAMA completo y reproducible en README raíz.
+  expected: Once áreas distintas de §9.8, sin omisiones, con capacidades OM nativas/extensiones, ruta y activo
+    de ejemplo, ejecución/control externo, DAG/tarea cuando aplique, prueba/evidencia resoluble y limitaciones;
+    comprobar con `make test-governance` y `make validate-all` y recorrido `make demo-governance` en ambos modos.
+    No sustituir matriz por enlace, ni declarar certificación o cobertura sin evidencia.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-156
+  scenario: Flink G0 y despliegue completo
+  expected: JM/TM independientes, misma laptop, imagen base/locks, KafkaSource/KafkaSink PyFlink, plugin RustFS
+    y reporter; 30 servicios, seis init, no perfiles; modo host y contenedor.
+  first_check: G0
+  prerequisites:
+  - G3
+- id: AT-157
+  scenario: F01 lifecycle
+  expected: Arranque idempotente, submit detached, estado/slots, savepoint, restore, release y rollback autorizados;
+    mismo JobID/generación en retry, sin worker infinito.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-158
+  scenario: Flink correlación, timers y tardíos
+  expected: Dos streams, estado por clave, watermark/idleness y timer, caso faltante y corrección tardía, duplicados,
+    TTL; resultados contra oráculo, datos sintéticos desde fuentes.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-159
+  scenario: Flink fraude/velocidad y KPI
+  expected: Artefacto real aprobado, features as-of, score/threshold y señales, ventanas/revisiones, paridad sklearn
+    y controles de M07/F02; PENDING_MODEL correcto.
+  first_check: G3
+  prerequisites:
+  - G3
+  - G4c
+- id: AT-160
+  scenario: Spark streaming preservado y evidencia Iceberg
+  expected: Microbatch live raw con ledger y sink Iceberg append aislado, AvailableNow replay, join analítico
+    y watermark, resultado batch comparable; RTM stateless con plan/trigger real.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-161
+  scenario: Garantías Kafka
+  expected: Vía rápida at-least-once + dedup; ensayo Flink EXACTLY_ONCE/read_committed, no duplicados tras recovery
+    con configuración válida; medir retraso de commit; no afirmar garantía de otros sinks.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-162
+  scenario: P13 benchmark y clasificación
+  expected: Mismo input hash/transformación/garantía/sink para modos comparables, tres repeticiones, P50/P95/P99
+    y N, slots/CPU/memoria y evidencia de restricciones; ningún resultado inventado. Verificar una definición
+    por tópico y aislamiento de dos ensayos con los mismos eventos. Ninguna salida de laboratorio llega a Gold.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-163
+  scenario: Taxonomía Airflow y topologías
+  expected: Exactamente 50 DAGs, nueve grupos, tags y registry §11.7, tareas/TaskGroups por engine/mode, schedule
+    y Assets, P12/P13/F01/F02/P31, triggers SFTP/Kafka, paralelo y backfill comprobados.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-164
+  scenario: Gobierno y monitoreo Flink
+  expected: OM catálogo real de apps/jobs/operadores, tópicos, contratos, lineage/quality/modelos, referencias
+    de evidence; Grafana nueve dashboards con filtro engine/mode, scrape Flink, SQL y alertas correo de fallo/degradación/recuperación.
+  first_check: G3
+  prerequisites:
+  - G3
+  - G4c
+- id: AT-165
+  scenario: README y release
+  expected: Matrices completas de §5.5.1/§11.7 y once áreas DAMA, explicación selección, topología cohost, procedimientos
+    REST/CLI, resultados de benchmark y compatibilidad, límites y pruebas; `make validate-all` ambos modos, ZIP
+    sólo tras evidencia.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-166
+  scenario: Arranque CDC y versiones G0
+  expected: 30 servicios, un Connect, dos plugins, RF=1, roles/slot/publication, replica set PRIMARY, snapshot
+    inicial y offsets reales; sin secretos/logs repetitivos, ambos modos.
+  first_check: G0
+  prerequisites:
+  - G3
+- id: AT-167
+  scenario: PostgreSQL CDC
+  expected: Insert/update/delete y transacción rollback en fuente, snapshot con cambios concurrentes, raw preservado,
+    claves/LSN/posiciones, estado y métricas Gold/Semantic correctos contra oráculo. Un UPDATE aislado de autorización
+    con maestros estables activa P31 → C02 → P10 antes del cron o P20. Repetir aviso y P05 deja una versión Silver.
+    Verificar también la ruta de maestros a P09.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-168
+  scenario: MongoDB CDC
+  expected: Snapshot, insert/update/replace/delete reales, identidad/posiciones, before/after, actualizaciones
+    rápidas, recuperación y cambios de esquema, raw→Silver→Gold→Semantic y evidencia OM. Acreditar P31 → C02 →
+    P27 por evento sin depender de un snapshot P07 nuevo.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-169
+  scenario: Full, delta, snapshot y reconciliación programados
+  expected: 'PostgreSQL y MongoDB: runs scheduled auténticos, timestamp/PK, overlap, estado vacío, actualización
+    tardía, cursor por ID append-only seguro, comparación de corte; checkpoint sólo tras commit, no flags de consumidor
+    en origen. Confirmar `cut_id` y `consistent_point` en todos los manifests full de P06, y rechazo del conjunto
+    si falla un lector, sin avanzar cursores. Incluir una transacción que empieza antes del corte y confirma después,
+    y una tarjeta visible antes que su cliente por retraso del conector.'
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-170
+  scenario: Convivencia rutas y autoridad
+  expected: CDC y polling sobre mismos datos en rutas aisladas y reconciliación canónica a mismo corte; sin doble
+    aplicación/outbox, hard delete correcto, historial diferenciado; nunca publicar hueco.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-171
+  scenario: SFTP event-driven
+  expected: Proveedor sin aviso ni marcador, upload a nombre final, detección estable por P30 y Asset interno
+    real, sensor diferible/reschedule, latencias y señal repetida sin doble efecto.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G5
+- id: AT-172
+  scenario: SFTP cron e híbrido
+  expected: Hora fija Lima y run_type scheduled con `scheduled_only`, archivos de los tres tipos, reconciliación
+    respaldo, pendiente/ausente/tardío, archivo ya comprometido no se duplica; evidencia Graph/Grid.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-173
+  scenario: Cobertura completa de escenarios sintéticos
+  expected: Manifiesto fuente→case_id→rule_id con testigos positivo/negativo y tamaños mínimos para 16 tests,
+    siete familias, nueve dimensiones, CDE, SEM y ML; todos los casos tiny/small sin resultados precargados.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-174
+  scenario: Trazabilidad de las rutas por medallón
+  expected: Todas las rutas de §10.4.1 llegan a consumo pertinente, calidad por capa, raw fiel y rechazo/corrección,
+    Gold y Semantic contra oráculo, Flink provisional retorna Kafka→Bronze, OM real y manifest de evidencia.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-175
+  scenario: README, operación y release
+  expected: 50 DAGs, 30 servicios, nueve dashboards, once áreas DAMA, rutas y tags, pruebas CDC/SFTP, alertas
+    correo y diagnóstico; `make demo-ingestion`, `make demo-medallion`, `make test-ingestion`, `make validate-all`
+    ambas modalidades, ZIP y evidencia sin omisiones.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-176
+  scenario: Contrato de proveedor SFTP sin cooperación
+  expected: 'Probar P30 contra servidor real: upload válido directo a nombre final, ausencia de `.ready`/aviso/rename;
+    exclusivamente detección Airflow, Asset y DAG real. Verificar ninguna dependencia de Kafka/HTTP del productor.'
+  first_check: G0
+  prerequisites:
+  - G1
+  - G5
+- id: AT-177
+  scenario: Admisión por estabilidad e integridad
+  expected: Escritura lenta, mínimo de observaciones separadas, cambios durante descarga, atributos iguales con
+    hash distinto durante admisión y tras RAW_COMMITTED dentro del horizonte de rehash, archivo corrupto y corrección;
+    preservar raw no certificable, sin paso prematuro a Silver/Gold. Distinguir los tres momentos y condiciones
+    de evidencia de §6.5.1 y comprobarlos en FT-24.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G5
+- id: AT-178
+  scenario: Archivos sintéticos y cobertura real
+  expected: Generar/depositar todas las familias/formatos y escenarios §6.5.2, probar mapping, event/cron/hybrid,
+    ausencia/tardío y conciliación real; manifest y oráculo por caso, verificar todos los testigos aplicables
+    y recorrido a Semantic.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: AT-179
+  scenario: MongoDB CDC Community y arranque
+  expected: Replica set PRIMARY, roles/ACL, plugin oficial, configuración estable y licencias, pre/post images
+    habilitadas antes del baseline, snapshot r y topics/offsets reales; sin publicador CDC artificial.
+  first_check: G0
+  prerequisites:
+  - G3
+- id: AT-180
+  scenario: Semántica de imágenes y BSON
+  expected: Insert/update/replace/delete, dos cambios rápidos, `$unset`, tipos BSON, tombstone/null; comparar
+    before/after y estados SCD2 con estímulos/oráculo, validar ausencia de imágenes donde corresponde y bloqueo
+    donde se exigen.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-181
+  scenario: MongoDB CDC y PyMongo programado
+  expected: Full/incremental/snapshot P07 y CDC en rutas independientes, reconciliación C02 a mismo corte con
+    bajas e historial; autoridad única y no doble efecto, recorrido a Gold/Semantic y outcomes ML.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: AT-182
+  scenario: Gobierno, telemetría y alertas
+  expected: Catálogo OM y calidad/lineage de SFTP/Mongo, observaciones y lag/imagen faltante en vistas y dashboards
+    existentes, evidencia Airflow y correo de fallo/degradación/recuperación.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-183
+  scenario: README/ZIP v2.7
+  expected: Comprobar §14.7.4.1, scripts, configs, variables, archivos generados/depositados, fixtures y outputs
+    de pruebas reales en ambos modos; mantener DAMA, ML y todas las secciones previas; no certificar por documentación
+    sola.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-184
+  scenario: Único caso de cifrado con origen SFTP real
+  expected: Generar/depositar CSV v2 legible y procesarlo por P30/P01/P11/P15/P16/P26/P28/P29; verificar CRY-SFTP-01
+    y ninguna dependencia PGP/KMS/nuevo servicio. Conservar resto de rutas.
+  first_check: G1
+  prerequisites:
+  - G1
+  - G4b
+  - G5
+- id: AT-185
+  scenario: Tink compatible en modos A/B
+  expected: Locks/wheels, Streaming AEAD y AES256_GCM reales, buffers/EOF, keysets/roles y reinicio; no sustituir
+    por base64, hashing, máscara o otra biblioteca.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G4b
+  - G5
+- id: AT-186
+  scenario: Protección por capa y no plaintext persistente
+  expected: Bronze archivo completo cifrado; P11 valida valores lógicos y cifra campo antes de Spark/staging;
+    Silver/Gold/proyección tienen ciphertext/contexto/máscara. Inspeccionar temporales, spill, logs, XCom, OM,
+    métricas y ZIP sin valor/claves.
+  first_check: G2
+  prerequisites:
+  - G1
+  - G4b
+  - G5
+- id: AT-187
+  scenario: Fidelidad, integridad e idempotencia
+  expected: Descifrado raw igual a bytes de origen; hashes original/ciphertext diferenciados, AAD y EOF íntegros,
+    retry y reentrega sin doble publicación aun con ciphertext aleatorio.
+  first_check: G1
+  prerequisites:
+  - G1
+  - G4b
+  - G5
+- id: AT-188
+  scenario: Visor con revelado real y roles
+  expected: HTML enmascarado y POST autorizado devuelven el campo descifrado igual al oráculo; preview_masked
+    sin permiso no revela, tokens fuente/OM/Grafana rechazados, ninguna clave/raw en navegador.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-189
+  scenario: Release certificada y auditoría de visualización
+  expected: Vista privada ordinaria sin copia, reader mínimo/SQL parametrizado, lock/version consistente, 409
+    si cambia release y 503 sin datos; auditoría durable previa, no-store/CSRF/Origin y errores redactados.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: AT-190
+  scenario: Ciclo de claves del mismo caso
+  expected: Bootstrap idempotente, raw/field separados, viewer sólo field, rotación v1/v2, lectura histórica,
+    recuperación con backup autorizado y rechazo si falta clave. Retención protege versiones necesarias.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-191
+  scenario: Gobierno y ejecución OM transparentes
+  expected: Activos reales, metadata sin secretos, lineage completo, owner/purpose y evidencia; demostrar un validator
+    nativo invocado desde Airflow y un resultado externo, con executors identificados; OM no descifra ni concede
+    permisos físicos por tag.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-192
+  scenario: Seis dimensiones con baseline válido
+  expected: DQ6-01–06 sobre candidato real, regla/versión y población, oráculo independiente, Decimal, freshness/entrega
+    diferenciadas; todas tienen resultados vinculados a snapshot/release y aparecen por mapping soportado en OM.
+    Verificar el caso 310 PEN de AT-11 con las seis dimensiones y comparar neto informado y esperado.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-193
+  scenario: Seis variantes adversas y recuperación
+  expected: Cada dimensión tiene negativo observable y corrección de origen; críticos bloquean publicación, duplicado
+    idéntico tiene tratamiento sin doble efecto y conflictivo bloquea; nueva release sólo tras gates, historia
+    fallida se conserva. Corregir sólo ajustes tras el cierre. Un neto incompatible falla en P11. La corrección
+    compatible reactiva P11/P15 sin pagos ni tarifas nuevos y un aviso repetido no publica otra revisión. Un ajuste
+    `POST_SETTLEMENT` de -10 sobre un neto de 100 certifica R2 con `net_current=90` sin violaciones. Con fecha
+    igual a `business_date`, válida para ambas clases, el mismo ajuste marcado `INCLUDED` falla sólo por aritmética.
+    Dos ajustes de +10 y -10 mal clasificados conservan el saldo. Un CSV corregido con neto 90 y el ajuste reclasificado
+    mantiene `net_current=90`. El día 31 se aplica de forma automática y el día 32 queda pendiente hasta autorizarse.
+    Contrastar saldo y clasificación por separado contra el oráculo de §10.1 y evidenciar ambas discrepancias
+    compensadas. Reprocesar conservando la fecha inicial en Lima. Intentar reclasificar el pendiente del día 32
+    sin CSV compatible. Debe seguir pendiente y conservarse la versión certificada anterior. Verificar la corrección
+    conjunta con las referencias de ambos archivos.
+  first_check: G2
+  prerequisites:
+  - G2
+  - G3
+  - G4
+- id: AT-194
+  scenario: Semántica de métricas de calidad
+  expected: N=0/UNKNOWN/NOT_EVALUATED no pasan, missing keys distinto de nulos, agregados binarios no se inventan
+    como filas; precisión temporal correcta, backfill evaluado en su ventana y tardanza histórica no borrada.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-195
+  scenario: Demostración visual del pipeline
+  expected: make demo-quality-six y demo-secure-preview enlazan mismo caso desde Airflow Graph/Grid hasta OM Quality/Lineage,
+    Grafana DQ/freshness y visor; candidato fallido distinto de release activa, ninguna cifra/dashboard precargado.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: AT-196
+  scenario: Continuidad v2.8 y cierre documental REV-01–08
+  expected: Inventarios exactos 50 DAGs/30 servicios/6 init/9 dashboards/3 modelos; todos los requisitos previos,
+    seis dimensiones + tres controles/16 checks preservados. Probar ventanas, Silver riesgo, Connect/red A/B,
+    proyección P26, rehash e integridad de personalizaciones Grafana.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-197
+  scenario: README/entrega v2.8
+  expected: Cumplir §14.7.5 y once filas DAMA; comandos, roles/rutas, mapeos, pruebas y resultados reales A/B,
+    sin claves/valores revelados en ZIP. No afirmar ejecución por tener esta especificación.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: AT-198
+  scenario: Custodia concreta de keysets Tink
+  expected: Archivos/rutas/formato y mounts de §12.3.1 efectivos en A/B, permisos y UID verificados; worker raw+field,
+    visor sólo field en modo A; declarar límite del mismo usuario en B. No secretos en Git/build/ZIP/OM/Grafana.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G4b
+  - G5
+- id: AT-199
+  scenario: Persistencia, versiones y recuperación de claves
+  expected: Reinicios mantienen bytes/huellas y lectura; versión ausente/sustituida bloquea init y descifrado;
+    restore protegido recupera con la misma versión, rotación genera archivo nuevo sin sustituir histórico. Registro
+    y OM sólo metadata.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G4b
+  - G5
+- id: AT-200
+  scenario: Plan DQ completo y ejecución independiente
+  expected: 'Congelar reglas/6 dimensiones/candidato/poblaciones/prerequisitos; variante legible multidefecto
+    y referencia sensible inválida producen todos los resultados evaluables. No terminar al primer FAIL ni exponer
+    plaintext a Spark; gate fija plan exacto y falla sin publicar. Corte después de INSERT/antes de ACK: retry
+    recupera el resultado; reevaluación crea plan completo nuevo y preserva historia.'
+  first_check: G0
+  prerequisites:
+  - G4
+- id: AT-201
+  scenario: Estados y cobertura de calidad sin falsos verdes
+  expected: PASS/FAIL/ERROR/NOT_EVALUATED/NOT_APPLICABLE con mapping válido de release OM. Ausencias e ilegibilidad
+    visibles, sin inventar métricas/timestamps/enum; cobertura incompleta bloquea. Left join esperado/resultados
+    conserva seis filas y diferencia candidato de release activa.
+  first_check: G0
+  prerequisites:
+  - G4
+- id: AT-202
+  scenario: Matriz de seis dimensiones e histórico
+  expected: Cada dimensión dispone de baseline PASS, adverso realmente FAIL y recuperación PASS vinculados a evaluaciones
+    reales, más caso combinado; FAIL permanece aunque el harness esperaba ese fallo. API/SQL/UI y enlaces evidencian
+    candidato, regla, versión, valor/umbral/población y gate.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-203
+  scenario: Tres tipos de metadata poblados
+  expected: Sobre inventario/arquetipos esperados, comprobar Técnico/De negocio/Operacional en OM, columnas/CDE
+    y activos aplicables, autoridad/fechas y N/A justificado. Campo ausente no se compensa con promedio de cobertura.
+  first_check: G0
+  prerequisites:
+  - G4
+- id: AT-204
+  scenario: Mapeo de plantillas y cuatro precisiones
+  expected: Las 32 filas de §9.9.2 tienen ubicación soportada y evidencia; probar fuente maestra distinta de origen,
+    Custodian separado de Owner/Steward, lifecycle del metadato distinto de release y observaciones recuperables;
+    conservar diccionario y siete propiedades del taller.
+  first_check: G0
+  prerequisites:
+  - G4
+- id: AT-205
+  scenario: Glosario, diccionario y relación al modelo
+  expected: Términos/definiciones, sinónimos/relaciones y campos técnicos con roles/versiones; Directo/Derivado/NoRepresentado
+    con evidencia. No importar celdas incongruentes ni crear columnas ficticias para un término.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-206
+  scenario: Trazabilidad riesgo/control e incidentes
+  expected: Navegar risk_id→control_id→activo/arista/regla→resultado→hallazgo/acción; dato/control tienen responsables
+    y fecha/estado de validación. Incidente registra impacto observado, fecha compromiso, causa/acción y resolución
+    verificable.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-207
+  scenario: Tres perspectivas reales de linaje
+  expected: Recorrido SFTP→Bronze cifrado→Silver→Gold→serving/semántica/visor y KPI FinancialReconciliation muestra
+    físico, lógico y negocio en OM. Rutas de las cinco fuentes mantienen cobertura; distinguir copia, cálculo
+    y control, versiones y consumo declarado/observado.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-208
+  scenario: Ruptura detectable por perspectiva
+  expected: Inyectar arista física faltante, mapping/versión de transformación incorrecta y KPI sin vínculo de
+    negocio; cada déficit aparece con su denominador, bloquea aceptación/certificación aplicable y se recupera
+    sin ocultar historia ni inventar éxito.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: AT-209
+  scenario: README, mínimo OM y continuidad v2.9
+  expected: §9.16/§14.7.6 completos, matriz curso→OM→prueba, once áreas DAMA y 50 DAGs/30 servicios/6 init/9 dashboards/2
+    datasources/3 modelos; evidencia A/B y capability mapping G0. README progresivo de §0.3/§14.7 permite seguir
+    arranque/demo y localizar variantes y matrices completas. Documento solo no equivale a ejecución. Incluir
+    §0.4 y §19.14 en la trazabilidad del README y comprobar evidencias de ambos modos.
+  first_check: G6
+  prerequisites:
+  - G6
+- id: FT-01
+  scenario: Detener SFTP durante transferencia.
+  expected: No publicar parcial; retry recupera sin perder archivo.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: FT-02
+  scenario: Detener DB después de leer una página.
+  expected: Checkpoint previo intacto; reextracción consistente.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: FT-03
+  scenario: Mismo nombre de archivo con distinto hash.
+  expected: Nueva identidad o conflicto según contrato; no ignorar cambio silenciosamente.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G5
+- id: FT-04
+  scenario: Archivo corrupto / ZIP traversal / schema inválido.
+  expected: Cuarentena; no escritura fuera de ruta ni publicación de datos inválidos.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: FT-05
+  scenario: Matar worker Python con lote CLAIMED.
+  expected: Lease expira, reintento con fencing token; no dos commits.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: FT-06
+  scenario: Detener un worker Spark en procesamiento.
+  expected: Recuperación si hay recursos o fallo explícito; siguiente ejecución consistente; no output parcial
+    visible.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: FT-07
+  scenario: Matar driver batch después de stage.
+  expected: No hay manifest comprometido, retry seguro y cleanup de aplicación huérfana.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: FT-08
+  scenario: Cortar Spark streaming durante microbatch.
+  expected: Reiniciar con checkpoint; ledger y claves impiden doble efecto.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-09
+  scenario: Kafka no disponible y posterior recuperación.
+  expected: Productor mantiene eventos pendientes o falla explícitamente; consumo retoma offsets válidos.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-10
+  scenario: Fallo inmediatamente después de commit warehouse, antes de control.
+  expected: Ledger del destino recupera estado; sin duplicación, checkpoint reconciliado.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: FT-11
+  scenario: OpenMetadata no disponible durante publicación.
+  expected: Evidencia/outbox durable, certificación pendiente; reintento y sincronización sin duplicar; release
+    no activa hasta gate de gobierno.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: FT-12
+  scenario: Calidad fallida en candidato Gold y publicación concurrente.
+  expected: Release anterior vigente; lock evita conflictos; resultados visibles OM.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: FT-13
+  scenario: Rotar credenciales y probar cuenta anterior.
+  expected: Nueva credencial funciona; anterior denegada.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: FT-14
+  scenario: Repetir entrega SFTP después de rename y antes de registrar ack.
+  expected: Verificar hash remoto y recuperar ledger sin archivo adicional. Activar R2 tras el rename de R1. Recuperar
+    el acuse original, luego entregar R2. Probar también hash incompatible y archivo retirado sin acuse verificable.
+    Interrumpir entre la activación Gold y el registro de control, y reconstruir ambos destinos. Con R1 en conflicto
+    para el receptor A, verificar que B recibe R1 y R2. Autorizar la retransmisión de R1 a A, confirmar su acuse
+    y entregar después R2. Una copia tardía de R1 no tiene efecto y un intento antiguo no puede cambiar el registro.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: FT-15
+  scenario: Reinicio completo Compose sin eliminar volúmenes.
+  expected: El inicializador seed comprueba/reutiliza el manifiesto existente sin recargar datos ni reiniciar
+    offsets; se conservan datos, estado y offsets.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: FT-16
+  scenario: Interrumpir después de commit Iceberg y antes de registrar control.
+  expected: Reconciliar snapshot y publicación estable; no duplicate append ni sobrescribir versión nueva; estado
+    COMMIT_UNKNOWN bloquea si no hay evidencia.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: FT-17
+  scenario: Interrumpir después de commit Delta y antes de checkpoint.
+  expected: Consultar history/versión, verificar claves, reintento idempotente; lock impide dos drivers simultáneos.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: FT-18
+  scenario: Reiniciar Polaris y simular conflicto Iceberg en tabla lab con escritor controlado.
+  expected: Catálogo conserva namespace/tabla; commit conflict detectado y retry seguro o fallo explícito; no
+    metadata huérfana visible.
+  first_check: G2
+  prerequisites:
+  - G2
+- id: FT-19
+  scenario: Fallar después de construir candidato semántico pero antes de cambiar puntero/vistas; repetir publicación.
+  expected: La release anterior sigue disponible; no mezcla releases ni duplica auditoría.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: FT-20
+  scenario: Retirar permiso al rol del consumidor o cambiar contrato de modo incompatible.
+  expected: Acceso denegado o publicación bloqueada; conservar versión vigente y evidencia OM.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: FT-21
+  scenario: Reiniciar triggerer/worker después de señal SFTP o Kafka, antes del procesamiento/commit.
+  expected: Inbox/outbox conserva ventana, P12/P20 reemite/recupera, no hay evento perdido ni doble efecto. Interrumpir
+    P31 tras reclamar CDC. Recuperar el aviso sin doble versión Silver.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: FT-22
+  scenario: Receptor local no disponible, ack perdido y reinicio de dispatcher.
+  expected: Alerta durable, backoff, mismo ID, ack idempotente, visibilidad PENDING/RETRY/DEAD_LETTER y recuperación
+    autorizada.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: FT-23
+  scenario: Callback falla o cambiar manualmente estado desde UI/CLI.
+  expected: O01 identifica discrepancia vía API, registra alerta/causa y auditoría sin fingir callback; datos
+    no se certifican por estado manual.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: FT-24
+  scenario: Inputs de distintas ventanas, saturación de pool, reinicio scheduler durante espera.
+  expected: No deadlock ni mezcla; slots liberados, estado visible, nueva señal correcta reanuda y conserva release
+    válida. Hacer competir señal nativa y P20 en una ventana cerrada corregida. Verificar un solo lote por combinación
+    y que una revisión obsoleta no se active. Durante la saturación acotada de §4.1 P30 sigue observando y detecta
+    el candidato estable. Al liberar las plazas, verificar su admisión y medir por separado el tiempo hasta la
+    descarga verificada y el vaciado de cola. Un segundo run no espera por la misma revalidación y una reserva
+    vencida se recupera. Probar las cuatro combinaciones de `select` en P30. Inyectar un gap y comprobar que el
+    sondeo que lo cierra no suma, se conserva la historia y se exige otra observación sin límite de separación.
+    Ejecutar las tres sustituciones de §6.5.1 y distinguir intento descartado, revisión e indeterminación.
+  first_check: G0
+  prerequisites:
+  - G3
+  - G4c
+  - G5
+- id: FT-25
+  scenario: Detener scheduler/worker con stack de observabilidad arriba.
+  expected: Heartbeat vencido/target ausente, alerta independiente y recuperación; no falso verde.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: FT-26
+  scenario: Detener collector o datasource PostgreSQL operativo.
+  expected: UNKNOWN/STALE/NoData/Error visible, alerta por señal ausente cuando Grafana disponible, backfill/reconciliación
+    sin duplicados.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: FT-27
+  scenario: Interrumpir SMTP local y restaurarlo.
+  expected: Error de entrega verificable y recuperación según retry/repeat soportado; no marcar entregado por
+    log ni prometer exactly-once SMTP.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: FT-28
+  scenario: Reiniciar Grafana/Prometheus con volumen persistente.
+  expected: Configuración editada y series retenidas; sin sobrescritura, dashboards y reglas recuperados.
+  first_check: G5
+  prerequisites:
+  - G5
+- id: FT-29
+  scenario: Entrenamiento interrumpido antes del commit de candidato.
+  expected: Sin candidato incompleto ni cambio de activo; retry por fingerprint y cleanup de staging.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-30
+  scenario: Artefacto manipulado o checksum incorrecto.
+  expected: Carga/inferencia bloqueada, alerta técnica; no deserialización no confiable, activo anterior intacto.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-31
+  scenario: Candidato rechazado o aprobación inexistente.
+  expected: M06 no publica ni emite Asset activo, sin fit automático; conservar evidencia.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-32
+  scenario: M08 falla tras persistir resultados antes de notificar.
+  expected: Reconciliar idempotentemente histórico/outbox, alerta una vez; no recalcular ni modificar modelo.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-33
+  scenario: Labels tardíos, corregidos o insuficientes.
+  expected: Pendiente/insuficiente y revisión de cohorte posterior, no falsear mejora; conservar versiones. Corregir
+    la etiqueta sin cambiar el score. Reproducir la primera evaluación y comprobar el corte exacto de sustitución.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-34
+  scenario: OM caído durante sync de modelo.
+  expected: Outbox recuperable; promoción bloqueada si falta gate, ficha eventual reconciliada; Grafana histórico
+    no se pierde.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-35
+  scenario: Degradación de activo y posterior recuperación por nueva cohorte.
+  expected: Incidente y correo, mismo artefacto durante validaciones; recuperación por evidencia, no por desaparición
+    de señal.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-36
+  scenario: Reinicio o pérdida temporal de PostgreSQL/RustFS durante scoring/evaluación.
+  expected: No duplicar predicciones/evaluaciones, verificar hashes/snapshots, backup/restore y estado activo
+    consistente. Tras la recuperación, reentregar una predicción y verificar identidad, revisión, índice y denominadores
+    por canal. Detener Flink tras emitir y antes del checkpoint. Al restaurar, `decision_at` y `prediction_id`
+    no cambian. Repetir con una promoción de modelo entre la emisión y la recuperación, y verificar que el evento
+    conserva su versión original. Interrumpir entre lotes del ejemplo de AT-135, recuperar los extremos previos
+    y verificar la misma disputa, una exclusión en M08 y la conservación de los informes publicados.
+  first_check: G4c
+  prerequisites:
+  - G3
+  - G4c
+- id: FT-37
+  scenario: Caída de datasource PostgreSQL o secreto inválido durante refresh ML.
+  expected: Error/UNKNOWN visible, no modelo HEALTHY ficticio; restaurar acceso read-only, histórico íntegro,
+    alertar por pérdida de señal si Grafana operativo.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-38
+  scenario: Corte después de persistir evaluación y antes de ACK M10/refresco.
+  expected: Reintento idempotente por evaluation_id; Grafana muestra commit válido, OM atraso explícito y convergencia;
+    sin doble correo ni reentrenamiento.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-39
+  scenario: Nueva versión sin evaluación, outcome tardío y observación antigua durante rollback.
+  expected: Estado pendiente o stale correcto, historial as-of sin resultados futuros, nueva revisión trazable;
+    la alerta sólo resuelve por evidencia/decisión registrada.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-40
+  scenario: Interrumpir ruta rápida Flink y ensayo RTM stateless tras emisión antes de checkpoint.
+  expected: Recuperar desde offsets/checkpoint, posibles reenvíos físicos y efecto canónico único; no borrar estado
+    ni perder eventos elegibles.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-41
+  scenario: Kafka temporalmente indisponible o retención incompatible.
+  expected: Backoff y alerta; recovery con checkpoint; data loss explícito bloquea, sin reset automático.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-42
+  scenario: Modelo/reference ausente, corrupto, stale o rollback durante stream.
+  expected: No score inventado ni versión errónea; PENDING/NOT_EVALUABLE, hash/offset frontier y recuperación
+    autorizada.
+  first_check: G3
+  prerequisites:
+  - G3
+  - G4c
+- id: FT-43
+  scenario: Recursos insuficientes o consulta RTM/Flink no soportada.
+  expected: Fallar preflight/allowlist/slots con diagnóstico y alerta; sin fallback silencioso, microbatch analítico
+    independiente.
+  first_check: G0
+  prerequisites:
+  - G5
+- id: FT-44
+  scenario: Fallo entre recepción de señal y commit/ACK de reconciliación.
+  expected: Outbox/retry, dedup, ledger/manifest y M07 coherentes; alerta y recuperación visibles, ausencia de
+    doble conteo.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-45
+  scenario: OM no disponible después de cálculo de regla crítica o antes de aprobación.
+  expected: Outbox idempotente, conservar evidencia, estado GOVERNANCE_PENDING y release anterior; reintentar
+    sin duplicar tests ni certificar sin confirmación.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: FT-46
+  scenario: Cambio no autorizado de arquetipo/CDE/definición o intento de autoaprobación.
+  expected: Denegación y auditoría; detectar drift Git/OM; no publicar candidato, resolver cambio y revalidar.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: FT-47
+  scenario: Degradación real de feature y falta de etiquetas maduras.
+  expected: Separar drift de performance, NOT_EVALUABLE si faltan outcomes, preservar hash, incidente y contingencia
+    autorizada, correo único y recuperación.
+  first_check: G4c
+  prerequisites:
+  - G4c
+- id: FT-48
+  scenario: Detener TaskManager durante estado/timer/score y restaurar
+  expected: Checkpoint externo, offset/revisión y estado restaurados; alerta y un efecto canónico, verificar no
+    pérdidas elegibles y sin refit.
+  first_check: G3
+  prerequisites:
+  - G3
+  - G4c
+- id: FT-49
+  scenario: Detener JobManager no HA y recuperar clúster
+  expected: Detectar caída desde Prometheus/Grafana, recuperar job con lease y checkpoint/savepoint, no duplicar
+    writer; documentar RTO observado y limitación de HA.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-50
+  scenario: Fallo transacción Kafka o timeout de checkpoint
+  expected: Abortar/reintentar según garantía, read_committed, transacciones únicas y timeout correcto; no afirmar
+    exactly-once cuando expira estado/retención.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-51
+  scenario: Evento tardío después de timer, partición idle o estado excedido
+  expected: Watermark/idleness y cleanup, corrección revisionada o cuarentena explícita, sin doble conteo; raw
+    preservado y OM evidencia.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-52
+  scenario: Fallo durante F01 savepoint/restore o submit antes de ACK
+  expected: Reconciliar request_id/JobID/generación y leases, no duplicar jobs ni activar release no aprobada;
+    rollback o bloqueo observable.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-53
+  scenario: Detener Kafka Connect tras snapshot/entre operaciones y producir cambios
+  expected: Reanudar desde offsets persistidos, comprobar raw y estado canónico sin huecos/efectos dobles; alerta
+    y recuperación.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-54
+  scenario: Pérdida/invalidación de slot o token expirado / oplog-WAL no retenido
+  expected: Detectar gap, bloquear release, no empezar desde ahora ni resetear silenciosamente; snapshot/reconciliación
+    autorizados y evidencia de limitación histórica.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-55
+  scenario: Fallo de extracción programada antes/después de commit Bronze; timestamp empatado/late commit
+  expected: CAS checkpoint no adelantado, retry idempotente, overlap y reconciliación detectan faltante; no mutar
+    fuente con marca de consumidor.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: FT-56
+  scenario: Asset interno SFTP perdido/repetido, archivo parcial o tardío
+  expected: P30 reconcilia ledger/lease y reobserva; cron recupera; nunca depender de señal del productor, no
+    duplicar efecto, alertar deadline; archivado sólo si autorizado.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: FT-57
+  scenario: Falta de cobertura o error crítico en cualquier capa/ruta
+  expected: Rechazar suite de aceptación si falta testigo; conservar Bronze/quarantine y release vigente; reparar
+    generando entrada nueva, comprobar OM, alertas, Gold y Semantic correctos.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: FT-58
+  scenario: SFTP escritura interrumpida/reanudada o cambio durante lectura
+  expected: Sin admisión por presencia; reset de estabilidad, rechazo staging inconsistente, lease recuperable;
+    tras nueva observación, raw/quality/Gold correctos.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G5
+- id: FT-59
+  scenario: Pausa SFTP prolongada, nombre reutilizado o caída entre claim/commit/Asset
+  expected: Registrar limitación de estabilidad, contrastar hashes/contrato y reconciliación; revisión separada,
+    no pérdida de pendientes ni publicación inválida; reemisión idempotente.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G5
+- id: FT-60
+  scenario: Reiniciar Connect/MongoDB durante cambios rápidos y reemplazos
+  expected: Replica set y offsets persistentes, imágenes de evento correctas, dedup y reconciliación sin alterar
+    historia; ninguna doble baja ni doble conteo.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-61
+  scenario: Imagen MongoDB requerida ausente o token/oplog expirado
+  expected: Incidente, no fallback lookup ni reset, bloquear ventana, recuperar sólo bajo nueva generación autorizada
+    y declarar historia perdida; release previa conservada.
+  first_check: G3
+  prerequisites:
+  - G3
+- id: FT-62
+  scenario: Alterar/truncar ciphertext raw o cambiar AAD después de admitirlo
+  expected: P11 detecta error, no publica staging/Silver parcial; referencia protegida y evidencia, downstream
+    NOT_EVALUATED.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G4b
+  - G5
+- id: FT-63
+  scenario: Quitar/cambiar keyset o fallar cifrado durante recepción
+  expected: 'No commit plaintext ni candidato falso; intento pendiente cifrado abandonado, origen recuperable,
+    error redactado y retry con contexto estable. Ocultar un keyset ya referenciado y reiniciar platform-init:
+    debe bloquear sin generar sustituto bajo el mismo alias/versión.'
+  first_check: G0
+  prerequisites:
+  - G1
+  - G4b
+  - G5
+- id: FT-64
+  scenario: Caída después de upload/commit y reentrega del mismo original
+  expected: Reconciliar manifest/ledger y reutilizar captura comprometida; la aleatoriedad del cifrado no duplica
+    negocio ni provoca un nuevo lote por sí sola.
+  first_check: G1
+  prerequisites:
+  - G1
+- id: FT-65
+  scenario: Revelado sin permiso, con otra fila/AAD o intento de SQL/URI arbitraria
+  expected: Denegación sin valor; sólo SQL parametrizado y registro autorizado, Origin/CSRF efectivo, auditoría
+    sin secretos; no API genérica de descifrado.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: FT-66
+  scenario: Rotar versión de field, consultar histórico autorizado y cambiar release durante request
+  expected: Versiones conocidas se leen según política, versión ausente falla cerrada; fijar release o devolver
+    conflicto, sin mezcla de filas/contextos ni recifrado automático.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: FT-67
+  scenario: Caída de auditoría/warehouse o falta de release al arrancar
+  expected: Visor 503/WAITING_RELEASE y ningún revelado sin auditoría; fuentes/recolector/seed continúan sin ciclo
+    de dependencias. No considerar falta de señal como OK.
+  first_check: G4b
+  prerequisites:
+  - G4b
+- id: FT-68
+  scenario: Clave histórica ausente o sustituida con igual alias/versión
+  expected: Bloqueo y evidencia sin material secreto; init no regenera, restore de versión correcta recupera y
+    huella coincide. No altera ciphertext ni puntero de release para aparentar éxito.
+  first_check: G0
+  prerequisites:
+  - G1
+  - G4b
+  - G5
+- id: FT-69
+  scenario: Primer defecto lógico seguido de otro independiente
+  expected: Archivo legible; ambos FAIL reales y demás resultados evaluables registrados. Valor sensible inválido
+    queda protegido; recolector no convierte DagRun fallido en exitoso, publicación bloqueada.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: FT-70
+  scenario: Falta resultado, cae colector/outbox o entrada es ilegible
+  expected: Plan esperado conserva pendientes y motivos; ningún PASS por omisión/valor de release anterior. Retry/reconciliación
+    conserva identidad, histórico y fecha real; cobertura crítica incompleta bloquea.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: FT-71
+  scenario: Se elimina una arista/mapping o un vínculo de negocio
+  expected: Déficit clasificado físico/lógico/de negocio detectado contra inventario esperado, reportado en OM
+    y gate; reconciliar versión correcta sin fabricar recorrido de un candidato fallido.
+  first_check: G4
+  prerequisites:
+  - G4
+- id: FT-72
+  scenario: Metadata obligatoria retirada o N/A injustificado
+  expected: Detectar campo/CDE/owner/custodio/autoridad/lifecycle faltante, no esconderlo en promedio; recuperar
+    fuente autorizada y mapping. Auditar cambios y no sobrescribir curación válida con datos nulos del conector.
+  first_check: G4
+  prerequisites:
+  - G4

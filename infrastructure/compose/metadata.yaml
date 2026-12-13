@@ -1,0 +1,83 @@
+x-catalog: &catalog
+  image: docker.getcollate.io/openmetadata/server:2.1.1@sha256:ea4869d6f36129ede1d33f2090c011bd436181718d70e8bbc061c075dd61d0bc
+  mem_limit: 2300m
+  networks: [metadata-net]
+  entrypoint: ["/bin/sh", "/opt/edep/metadata.sh"]
+  environment:
+    OPENMETADATA_CLUSTER_NAME: edep
+    OPENMETADATA_HEAP_OPTS: "-Xms1G -Xmx1G"
+    DB_DRIVER_CLASS: org.postgresql.Driver
+    DB_SCHEME: postgresql
+    DB_PARAMS: sslmode=disable
+    DB_USER: openmetadata_user
+    DB_HOST: postgres-platform
+    DB_PORT: "5432"
+    OM_DATABASE: openmetadata_db
+    ELASTICSEARCH_HOST: openmetadata-search
+    ELASTICSEARCH_PORT: "9200"
+    ELASTICSEARCH_SCHEME: http
+    SEARCH_TYPE: elasticsearch
+    AUTHENTICATION_PROVIDER: basic
+    AUTHENTICATION_ENABLE_SELF_SIGNUP: "false"
+    AUTHORIZER_ADMIN_PRINCIPALS: "[admin]"
+    AUTHENTICATION_PUBLIC_KEYS: "[http://openmetadata-server:8585/api/v1/system/config/jwks]"
+    SERVER_HOST_API_URL: http://openmetadata-server:8585/api
+    PIPELINE_SERVICE_CLIENT_ENABLED: "false"
+    RSA_PUBLIC_KEY_FILE_PATH: /run/secrets/om_public
+    RSA_PRIVATE_KEY_FILE_PATH: /run/secrets/om_private
+    JWT_KEY_ID: ${OM_JWT_ID:?}
+  volumes:
+    - ../init/metadata.sh:/opt/edep/metadata.sh:ro
+  secrets: [om_db, om_private, om_public, om_fernet]
+
+services:
+  openmetadata-search:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.3.0@sha256:4f6bdcb742e892539c6ac49b0dd3e4e182e90218546e8c6a22db378c344acb60
+    environment:
+      discovery.type: single-node
+      ES_JAVA_OPTS: "-Xms1024m -Xmx1024m"
+      xpack.security.enabled: "false"
+    networks: [metadata-net]
+    mem_limit: 2100m
+    volumes:
+      - metadata-search:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=2s' | grep -Eq 'green|yellow'"]
+      interval: 6s
+      timeout: 5s
+      retries: 20
+  openmetadata-migrate:
+    <<: *catalog
+    restart: "no"
+    command: [migrate]
+    depends_on:
+      postgres-platform:
+        condition: service_healthy
+      openmetadata-search:
+        condition: service_healthy
+  openmetadata-server:
+    <<: *catalog
+    command: [server]
+    depends_on:
+      openmetadata-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8586/healthcheck"]
+      interval: 6s
+      timeout: 5s
+      retries: 30
+
+networks:
+  metadata-net:
+    internal: true
+volumes:
+  metadata-search:
+secrets:
+  om_db:
+    file: ${OM_PRIVATE:?}/om_db
+  om_public:
+    file: ${OM_PRIVATE:?}/om_public
+  om_private:
+    file: ${OM_PRIVATE:?}/om_private
+  om_fernet:
+    file: ${OM_PRIVATE:?}/om_fernet

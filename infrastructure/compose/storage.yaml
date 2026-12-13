@@ -1,0 +1,27 @@
+services:
+  rustfs:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    secrets: [rustfs_access, rustfs_secret]
+    environment:
+      RUSTFS_ACCESS_KEY_FILE: /run/secrets/rustfs_access
+      RUSTFS_SECRET_KEY_FILE: /run/secrets/rustfs_secret
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_REGION: us-east-1
+    ports: ["127.0.0.1:9000:9000"]
+    volumes: [objects:/data]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_interval: 2s
+      start_period: 15s
+secrets:
+  rustfs_access:
+    file: ${RUSTFS_PRIVATE:?}/access
+  rustfs_secret:
+    file: ${RUSTFS_PRIVATE:?}/secret
+volumes:
+  objects:

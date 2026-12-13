@@ -1,0 +1,21 @@
+services:
+  postgres-platform:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    mem_limit: 512m
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_admin
+    secrets: [pg_admin, om_db]
+    networks: [metadata-net]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ../../tests/integration/metadata/create-db.sh:/docker-entrypoint-initdb.d/metadata.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "openmetadata_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+secrets:
+  pg_admin:
+    file: ${OM_PRIVATE:?}/pg_admin
+volumes:
+  postgres:
