@@ -6,22 +6,13 @@ from contextlib import closing
 from datetime import date
 from uuid import UUID
 
+from ..python.governance.fields import FACTS, SILVER
 from ..python.ml.datasets import HORIZON, commit, fetch, put, read, resolve, storage
 from . import runtime
 
 SCHEMA = """source_id STRING, family STRING,entity_id STRING,merchant_id STRING,customer_id STRING,
  t0 DATE,observed_at DATE,available_at DATE,exposure DOUBLE,activity INT,ratio DOUBLE,anomaly INT,
  audit_group STRING,outcome_status STRING,label_available_at DATE,event_date DATE,days_past_due INT"""
-FACTS = {
-    "credit": "fct_credit_exposure",
-    "merchant": "fct_merchant_obligation",
-    "fraud": "fct_fraud_outcome",
-}
-SILVER = {
-    "credit": "credit_account_history",
-    "merchant": "merchant_obligation_history",
-    "fraud": "fraud_case_history",
-}
 
 
 def canonical(row):

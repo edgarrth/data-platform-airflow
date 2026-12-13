@@ -70,13 +70,17 @@ def fetch(s3, bucket, ref):
     return raw
 
 
-def read(db, key):
+def verified_dataset(db, key):
     row = db.execute(
         "SELECT refs,manifest,checksum FROM ml_control.dataset WHERE dataset_id=%s", (key,)
     ).fetchone()
     if not row or digest([row[0], row[1]]) != row[2]:
         raise ValueError("Falta un corte de riesgo íntegro")
-    return row[1]
+    return row[0], row[1]
+
+
+def read(db, key):
+    return verified_dataset(db, key)[1]
 
 
 def resolve(db, step):
@@ -168,8 +172,8 @@ def run(step):
         elif step == "P26":
             from .governance import certify_history
 
-            result = read(db, refs["P16"])
-            result["catalog"] = certify_history(result)
+            parents, result = verified_dataset(db, refs["P16"])
+            result["catalog"] = certify_history(db, parents, result)
             commit(db, step, key, refs, result)
         else:
             submit(str(key), operation=step)

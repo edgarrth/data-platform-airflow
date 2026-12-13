@@ -2,10 +2,12 @@
 
 from contextlib import closing
 
-from ...spark.history import FACTS
+from ..governance.bindings import publish, verify_contract
 from ..governance.catalog import Catalog
-from ..governance.inventory import BASE
-from .datasets import MODELS
+from ..governance.fields import FACTS, SILVER
+from ..governance.inventory import BASE, metadata
+from ..governance.lineage import reconcile
+from .datasets import MODELS, read
 
 ALGORITHMS = {
     "credit": "LogisticRegression",
@@ -14,12 +16,23 @@ ALGORITHMS = {
 }
 
 
-def certify_history(data):
+def certify_history(db, parents, data):
+    history = {**read(db, parents["P09"]), **read(db, parents["P27"])}
+    entries = {
+        **{"silver." + name: history[k] for k, name in SILVER.items()},
+        **{"gold." + name: data[k] for k, name in FACTS.items()},
+    }
+    # Evita atribuir al catálogo un snapshot o esquema ajeno al corte materializado.
+    for key, columns in metadata({k: v["snapshot"] for k, v in entries.items()}):
+        if [(c["name"], c["type"]) for c in columns] != [
+            (c["name"], c["type"]) for c in entries[key]["columns"]
+        ]:
+            raise ValueError("Esquema de riesgo divergente " + key)
     refs = {}
+    assets = {}
     with closing(Catalog()) as catalog:
-        user = catalog.entity("users", "edep_publisher")
-        for family, name in FACTS.items():
-            entry = data[family]
+        for key, entry in entries.items():
+            layer, name = key.split(".")
             fields = [
                 dict(
                     name=c["name"],
@@ -30,28 +43,15 @@ def certify_history(data):
                 )
                 for c in entry["columns"]
             ]
-            fqn = BASE + "gold." + name
             desc = f"Historia sintética de riesgo. Snapshot {entry['snapshot']}. Filas {entry['count']}. Sólo para evaluación en laboratorio."
-            catalog.put(
-                "tables",
+            item = publish(
+                catalog,
                 name=name,
-                databaseSchema=BASE + "gold",
+                databaseSchema=BASE + layer,
                 tableType="Iceberg",
                 columns=fields,
                 description=desc,
-                domains=["PagosEDEP"],
-                dataProducts=["EdepPagos"],
-                owners=[dict(type="user", id=user["id"])],
-                tags=[
-                    dict(
-                        tagFQN="EdepProteccion.Restringido",
-                        source="Classification",
-                        labelType="Manual",
-                        state="Confirmed",
-                    )
-                ],
             )
-            item = catalog.entity("tables", fqn, fields="owners,tags")
             if not item["owners"] or not item["tags"] or item["description"] != desc:
                 raise ValueError("Ficha incompleta")
             contract = catalog.get(
@@ -64,11 +64,12 @@ def certify_history(data):
                 schema=fields,
             )
             doc = catalog.get("dataContracts/" + contract["id"])
-            if [(c["name"], c["dataType"]) for c in doc["schema"]] != [
-                (c["name"], c["dataType"]) for c in fields
-            ]:
-                raise ValueError("Contrato de riesgo incompatible")
-            refs[family] = dict(table=item["id"], contract=doc["id"])
+            verify_contract(item, doc)
+            assets[key] = item
+            if layer == "gold":
+                family = next(k for k, v in FACTS.items() if v == name)
+                refs[family] = dict(table=item["id"], contract=doc["id"])
+                reconcile(catalog, assets["silver." + SILVER[family]], item, write=True)
     return refs
 
 

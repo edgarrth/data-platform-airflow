@@ -1,6 +1,13 @@
 """G03 y G04. Reconciliación de resultados preexistentes y contratos de tablas."""
 
+from .bindings import verify_contract, verify_table
 from .inventory import BASE, cuts
+from .lineage import EDGES, reconcile
+from .ownership import verify_organization
+from .profiling import profile_settlements
+from .vocabulary import verify_vocabulary
+
+QUALITY_CASE = "CRY-SFTP-01"
 
 
 def quality(db, client):
@@ -12,9 +19,12 @@ def quality(db, client):
         basicEntityReference=fqn,
         description="Pruebas previas al commit de liquidaciones",
     )
-    rows = db.execute("""SELECT q.evaluation_id,q.rule_id,q.check_phase,q.dimension,q.status,q.evaluated,q.numerator,
+    rows = db.execute(
+        """SELECT q.evaluation_id,q.rule_id,q.check_phase,q.dimension,q.status,q.evaluated,q.numerator,
         q.finished_at,q.rule_version FROM control.quality_result q JOIN control.quality_evaluation_plan p USING(plan_id)
-        WHERE p.case_id='CRY-SFTP-01' ORDER BY q.finished_at""").fetchall()
+        WHERE p.case_id=%s ORDER BY q.finished_at""",
+        (QUALITY_CASE,),
+    ).fetchall()
     cases = {}
     count = 0
     for identity, rule, phase, dimension, state, denominator, errors, ended, version in rows:
@@ -54,14 +64,22 @@ def quality(db, client):
             if not exists():
                 raise ValueError("Resultado no visible " + str(identity))
         count += 1
-    return count
+    if not count:
+        raise ValueError("G03 requiere resultados de calidad")
+    profile_settlements(db, client)
+    return count + 1
 
 
 def contracts(db, client):
+    verify_organization(client)
+    verify_vocabulary(client)
     names = cuts(db)
-    count = 0
+    assets = {}
     for name in names:
-        item = client.entity("tables", BASE + name, fields="owners,tags,domains,dataProducts")
+        item = client.entity(
+            "tables", BASE + name, fields="columns,owners,tags,domains,dataProducts"
+        )
+        verify_table(item)
         if not all(item.get(k) for k in ("owners", "tags", "domains", "dataProducts")):
             raise ValueError("Ficha de gobierno incompleta")
         contract = client.get(
@@ -81,9 +99,10 @@ def contracts(db, client):
             ],
         )
         confirmed = client.get("dataContracts/" + contract["id"])
-        if confirmed["entity"]["id"] != item["id"] or [
-            (c["name"], c["dataType"]) for c in confirmed["schema"]
-        ] != [(c["name"], c["dataType"]) for c in item["columns"]]:
-            raise ValueError("Contrato de otra entidad")
-        count += 1
-    return count
+        verify_contract(item, confirmed)
+        assets[name] = item
+    for src, dst in EDGES:
+        if src not in assets or dst not in assets:
+            raise ValueError(f"Falta un activo de linaje {src} → {dst}")
+        reconcile(client, assets[src], assets[dst], write=False)
+    return len(assets)

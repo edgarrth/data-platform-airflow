@@ -175,6 +175,8 @@ secrets:
     file: ${PRIVATE_ROOT:?}/runtime/om_admin
   OBJECT_STORAGE:
     file: ${PRIVATE_ROOT:?}/access/OBJECT_STORAGE
+  profile_reader:
+    file: ${PRIVATE_ROOT:?}/access/profile_reader
   lab_reader:
     file: ${PRIVATE_ROOT:?}/access/lab_reader
   lab_storage:
@@ -421,7 +423,7 @@ services:
       platform-init: {condition: service_completed_successfully}
       airflow-api-server: {condition: service_healthy}
     networks: [control-net, data-net, source-net, stream-net, metadata-net, observability-net]
-    secrets: [application, broker, jwt, fernet, api, collector_key, mongo_poll, PG_PLATFORM_CONTROL, PG_SOURCE, HTTP_CUSTOMER_FX, OBJECT_STORAGE, SFTP_SETTLEMENTS, spark_storage, lab_storage, lab_reader, ml_storage, publisher, om_publish, semantic_publisher, semantic_reader, delivery_reader, exporter_key, host_public, airflow_observer]
+    secrets: [application, broker, jwt, fernet, api, collector_key, mongo_poll, PG_PLATFORM_CONTROL, PG_SOURCE, HTTP_CUSTOMER_FX, OBJECT_STORAGE, SFTP_SETTLEMENTS, spark_storage, lab_storage, lab_reader, profile_reader, ml_storage, publisher, om_publish, semantic_publisher, semantic_reader, delivery_reader, exporter_key, host_public, airflow_observer]
     volumes:
       - airflow-logs:/opt/airflow/logs
       - ${CRYPTO_HOST_ROOT:?}/raw:/run/secrets/crypto/raw:ro

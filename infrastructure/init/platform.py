@@ -183,6 +183,8 @@ def session(admin, name, bucket_prefixes):
             }
         ],
     }
+    if name == "profile_reader":
+        policy["Statement"][0]["Action"] = ["s3:GetObject"]
     if name == "lab_reader":
         policy["Statement"][0]["Action"] = ["s3:GetObject"]
         policy["Statement"].append(
@@ -322,6 +324,7 @@ def main():
                 "ml-artifacts/merchant_risk_scoring",
             ],
         ),
+        ("profile_reader", "profile_reader", ["lakehouse/silver/settlements"]),
         ("lab_reader", "lab_reader", ["format-lab/runs", "lakehouse/lab"]),
         ("lab_storage", "lab", ["format-lab/runs", "format-lab/replay"]),
         ("stream_storage", "stream", ["bronze/stream"]),

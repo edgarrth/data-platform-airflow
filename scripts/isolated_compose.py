@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from scripts.evidence import ROOT
+from scripts.financial_trial import run as financial_run
 from scripts.host_network import APPS, HOST, JOBS, listeners, recover
 from scripts.host_process import SIGNALS, defer_signals
 from scripts.status import COMPOSE
@@ -116,7 +117,9 @@ def cleanup_trial(stack, dc, project, invoke):
             raise RuntimeError("Quedaron recursos de prueba en " + project + ": " + resource)
 
 
-def run(work, project, evidence, mode="compose", *, ingestion=False):
+def run(work, project, evidence, mode="compose", *, ingestion=False, financial=False):
+    if financial and not ingestion:
+        raise ValueError("El recorrido financiero requiere ingesta")
     if mode not in ("compose", "host"):
         raise ValueError("Modalidad desconocida")
     if not re.fullmatch("edep-test-[0-9a-f]{16}", project):
@@ -257,6 +260,10 @@ def run(work, project, evidence, mode="compose", *, ingestion=False):
                 (sys.executable, "preflight", ["--mode", mode]),
             ):
                 print(invoke([python, "-m", "scripts." + script, *args], 240).strip(), flush=True)
+            if financial:
+                financial_run(mode, project, platform, invoke, evidence)
+                if host and supervisor.poll() is not None:
+                    raise RuntimeError("El supervisor host terminó durante el recorrido financiero")
             shutil.copytree(work / "artifacts/evidence", evidence / "checks")
             shutil.copy2(ready, evidence / "ready.json")
         except BaseException as exc:
@@ -323,7 +330,7 @@ def risk_delivered(stream, payments):
 
 
 @trial_signals()
-def trial(mode, *, ingestion=False):
+def trial(mode, *, ingestion=False, financial=False):
     project = "edep-test-" + uuid4().hex[:16]
     folder = ROOT / "artifacts/evidence/G6" / project
     folder.mkdir(parents=True, mode=0o700)
@@ -337,7 +344,7 @@ def trial(mode, *, ingestion=False):
         with TemporaryDirectory(prefix=project + "-") as private:
             work = Path(private)
             result["candidate"] = unpack(path, work)
-            run(work, project, folder, mode, ingestion=ingestion)
+            run(work, project, folder, mode, ingestion=ingestion, financial=financial)
         result["status"] = "PASS"
         return folder
     finally:
@@ -349,5 +356,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("host", "compose"), default="compose")
     parser.add_argument("--ingestion", action="store_true")
+    parser.add_argument("--financial", action="store_true")
     opts = parser.parse_args()
-    trial(opts.mode, ingestion=opts.ingestion)
+    trial(opts.mode, ingestion=opts.ingestion or opts.financial, financial=opts.financial)

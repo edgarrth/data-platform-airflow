@@ -220,6 +220,7 @@ def main():
         "spark_storage",
         "lab_storage",
         "lab_reader",
+        "profile_reader",
         "ml_storage",
     ):
         if not (folder / "access" / key).exists():

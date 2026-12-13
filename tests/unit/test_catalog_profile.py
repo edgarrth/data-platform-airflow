@@ -1,0 +1,149 @@
+"""Perfiles externos seguros y evidencia de G03."""
+
+from copy import deepcopy
+from unittest.mock import Mock
+
+import duckdb
+import pytest
+from pe.axiz.pipelines.jobs.python.governance import catalog, gate, profiling
+
+
+@pytest.fixture
+def connection():
+    with duckdb.connect(config={"threads": 1}) as conn:
+        conn.execute("""CREATE TABLE settlements (
+          gross_amount DECIMAL(12,2),fee DECIMAL(12,2),net_amount DECIMAL(12,2),
+          business_date DATE,currency VARCHAR,beneficiary_account_ciphertext VARCHAR)""")
+        yield conn
+
+
+def test_profile_keeps_snapshot_exact_and_excludes_values(connection):
+    connection.execute("""INSERT INTO settlements VALUES
+       (5,1,4,'2026-01-01','PEN','never-send'),(7,NULL,7,'2026-01-01','PEN','secret')""")
+    snap = (1 << 62) + 1
+    report = profiling.aggregate(connection, "settlements", 1767312000000, snap, 2, 6)
+    metrics = {m["name"]: m["value"] for m in report["tableProfile"]["customMetrics"]}
+    assert (metrics["iceberg_snapshot_high32"] << 32) + metrics["iceberg_snapshot_low32"] == snap
+    assert metrics["business_date_lag_days_at_commit_utc"] == 1
+    fields = {item["name"]: item for item in report["columnProfile"]}
+    assert set(fields) == set(profiling.FIELDS)
+    assert fields["gross_amount"]["median"] == 6
+    assert fields["fee"]["nullProportion"] == 0.5
+    assert fields["currency"]["distinctCount"] == 1
+    for value in ["PEN", "never-send", "secret", "beneficiary_account"]:
+        assert value not in str(report)
+
+
+def test_empty_profile_and_wrong_count(connection):
+    report = profiling.aggregate(connection, "settlements", 1000, 123, 0, 6)
+    assert all("min" not in col and "nullProportion" not in col for col in report["columnProfile"])
+    with pytest.raises(ValueError, match="Conteo"):
+        profiling.aggregate(connection, "settlements", 1000, 123, 1, 6)
+
+
+def test_profile_persists_once_and_protects_previous_metrics(connection):
+    report = profiling.aggregate(connection, "settlements", 1000, 123, 0, 6)
+    stored = {}
+    client = Mock()
+
+    def write(method, path, payload):
+        assert method == "PUT" and path == "tables/identity/tableProfile"
+        stored["tables/" + profiling.FQN + "/tableProfile"] = deepcopy(payload["tableProfile"])
+        for col in payload["columnProfile"]:
+            stored["tables/" + profiling.FQN + "." + col["name"] + "/columnProfile"] = deepcopy(col)
+
+    def get(path, startTs, endTs):
+        assert startTs == 999 and endTs == 1001
+        return {"data": [stored[path]] if path in stored else []}
+
+    client.call.side_effect = write
+    client.get.side_effect = get
+    assert profiling.publish(client, {"id": "identity"}, report)
+    assert not profiling.publish(client, {"id": "identity"}, report)
+    stored["tables/" + profiling.FQN + ".currency/columnProfile"]["nullCount"] = 10
+    with pytest.raises(ValueError, match="nullCount"):
+        profiling.publish(client, {"id": "identity"}, report)
+    client.call.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "tag",
+    ["PII.Sensitive", "Sensitivity.Restricted", "EdepProteccion.Restringido", "External.Private"],
+)
+def test_reclassification_blocks_read(monkeypatch, tag):
+    client = Mock()
+    cols = [
+        dict(
+            name=field,
+            dataType={"currency": "STRING", "business_date": "DATE"}.get(field, "DECIMAL"),
+            tags=[dict(source="Classification", tagFQN="Sensitivity.Internal")],
+        )
+        for field in profiling.FIELDS
+    ]
+    cols[-1]["tags"].append(dict(source="Classification", tagFQN=tag))
+    client.entity.return_value = {"columns": cols}
+    monkeypatch.setattr(profiling, "verify_table", Mock())
+    compute = Mock()
+    monkeypatch.setattr(profiling, "compute", compute)
+    with pytest.raises(ValueError, match="clasificación"):
+        profiling.profile_settlements(Mock(), client)
+    compute.assert_not_called()
+
+
+def test_profile_blocks_table_replacement(monkeypatch):
+    client = Mock()
+    client.entity.side_effect = [dict(id="1", version=v, columns=[]) for v in (1, 2)]
+    monkeypatch.setattr(profiling, "validate_columns", Mock())
+    monkeypatch.setattr(profiling, "compute", Mock())
+    monkeypatch.setattr(profiling, "cuts", lambda db: {profiling.TABLE: 123})
+    with pytest.raises(ValueError, match="sustituidos"):
+        profiling.profile_settlements(Mock(), client)
+    client.call.assert_not_called()
+
+
+def test_gate_requires_complete_g03(monkeypatch):
+    db = Mock()
+    ctx = dict(release="id", hash="aa", tables=22)
+    monkeypatch.setattr(gate, "resolve", lambda _: ctx)
+    db.execute.return_value.fetchone.return_value = (160,)
+    rows = [("G01", 22), ("G02", len(gate.EDGES)), ("G03", 160), ("G04", 22)]
+    db.execute.return_value.fetchall.return_value = rows
+    assert not gate.verified(db, ctx)
+    rows.append(("G03", 161))
+    assert gate.verified(db, ctx)
+    db.execute.return_value.fetchone.return_value = (0,)
+    assert not gate.verified(db, ctx)
+
+
+def test_cold_install_resolves_profile_dependencies_before_policy(monkeypatch):
+    existing = set()
+    seen = []
+    admin = Mock()
+
+    def put(resource, **body):
+        if resource == "policies":
+            assert {"edep_lake", "organization", "vocabulary"} <= existing
+            assert body["rules"][1] == catalog.PROFILE_RULE
+            assert body["rules"][1]["operations"] == ["EditDataProfile"]
+            seen.append(body["name"])
+        if resource == "services/databaseServices":
+            existing.add(body["name"])
+        return dict(id=body["name"], name=body["name"])
+
+    admin.put.side_effect = put
+    admin.entity.return_value = dict(roles=[dict(name="EdepMetadataWriter")])
+    monkeypatch.setattr(catalog, "ensure_organization", lambda _: existing.add("organization"))
+    monkeypatch.setattr(catalog, "ensure_vocabulary", lambda _: existing.add("vocabulary"))
+    catalog.provision(admin, "fixture")
+    assert seen == ["EdepCatalogWrites"]
+
+
+def test_no_writer_provisioned_after_incomplete_glossary(monkeypatch):
+    admin = Mock()
+    monkeypatch.setattr(catalog, "ensure_organization", Mock())
+    monkeypatch.setattr(catalog, "ensure_vocabulary", Mock(side_effect=ValueError("incomplete")))
+    with pytest.raises(ValueError, match="incomplete"):
+        catalog.provision(admin, "fixture")
+    assert not any(
+        call.args[0] in ("policies", "roles", "users") for call in admin.put.call_args_list
+    )

@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 
 from scripts.acceptance import load_matrix
 from scripts.evidence import ROOT
+from scripts.financial_trial import CASES, validate_report
 from scripts.isolated_compose import trial
 from scripts.qualification import MODES, checksum, report, verify
 from scripts.release import publish
@@ -137,7 +138,7 @@ def main():
         blocked = None
         for mode in MODES:
             try:
-                run = trial(mode, ingestion=True)
+                run = trial(mode, ingestion=True, financial=True)
                 result = json.loads((run / "startup.json").read_text())
                 if result["candidate"] != candidate or result["status"] != "PASS":
                     raise ValueError("Ensayo ajeno al candidato")
@@ -148,8 +149,14 @@ def main():
                     (proof,) = (dest / "checks/G0").glob("*/" + name + ".json")
                     proofs.append(proof)
                 receipt(folder, mode, "AT-89", candidate, proofs)
+                financial = dest / "financial.json"
+                summary = json.loads(financial.read_text())
+                demos = sorted((dest / "checks/G0").glob("*/airflow-demo.json"))
+                status = validate_report(summary, mode, result["project"], demos)
+                for case in CASES:
+                    receipt(folder, mode, case, candidate, [*proofs, financial, *demos], status)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-                print("Falló el arranque de", mode, type(exc).__name__, flush=True)
+                print("Falló la validación de", mode, type(exc).__name__, flush=True)
                 receipt(folder, mode, "AT-01", candidate, [], "FAILED")
             if checksum(CANDIDATE) != candidate:
                 blocked = "El candidato fue reemplazado durante la validación"

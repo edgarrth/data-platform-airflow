@@ -299,8 +299,11 @@ validate-mode: check preflight
 	$(PLATFORM_PYTHON) -m scripts.runtime_mode --mode $(MODE)
 	$(MAKE) test-graph report-airflow test-observability test-interfaces test-semantic-live report-g0
 
-.PHONY: demo-governance test-governance
-test-governance: test-graph
+.PHONY: demo-governance test-governance test-catalog
+test-catalog:
+	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m scripts.catalog_coverage
+
+test-governance: test-graph test-catalog
 	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m scripts.governance
 
 demo-governance: test-governance
@@ -338,7 +341,10 @@ test-flink-control:
 test-isolated-compose:
 	$(PYTHON) -m scripts.isolated_compose
 
-.PHONY: report-recovery
+.PHONY: report-recovery report-checkpoint-recovery
+report-checkpoint-recovery:
+	$(PLATFORM_PYTHON) -m scripts.recovery_report --checkpoint
+
 report-recovery:
 	$(PLATFORM_PYTHON) -m scripts.recovery_report
 

@@ -40,7 +40,7 @@ def build(code, name, schedule, action):
             with db() as conn:
                 return resolve(conn)
 
-        @task(task_id=action)
+        @task(task_id=action, pool="heavy_compute" if code == "G03" else "light_io")
         def reconcile(ctx):
             from airflow.sdk.exceptions import AirflowSkipException
             from pe.axiz.pipelines.jobs.python.governance.gate import synchronize

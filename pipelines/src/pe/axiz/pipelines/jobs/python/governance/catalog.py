@@ -6,6 +6,9 @@ from urllib.parse import quote
 
 import requests
 
+from .ownership import ensure_organization
+from .vocabulary import ensure_vocabulary
+
 API = "http://openmetadata-server:8585/api/v1/"
 PUBLISHER = "edep_publisher"
 
@@ -45,76 +48,39 @@ class Catalog:
     def put(self, path, **body):
         return self.call("PUT", path, body)
 
+    def patch(self, path, entity_id, operations):
+        response = self.session.patch(
+            self.base + path + "/" + entity_id,
+            headers={"Content-Type": "application/json-patch+json"},
+            json=operations,
+            timeout=20,
+        )
+        response.raise_for_status()
+
     def close(self):
         self.session.close()
 
 
+PROFILE_RULE = dict(
+    name="profile_silver_settlements",
+    effect="allow",
+    resources=["table"],
+    operations=["EditDataProfile"],
+    condition=(
+        "matchAnyServiceName('edep_lake') && matchAnyTag('Layer.Silver') "
+        "&& matchAnyTag('EdepFinanzas.Liquidacion')"
+    ),
+)
+
+
 def provision(admin, password):
-    role_name = "EdepMetadataWriter"
-    policy = admin.put(
-        "policies",
-        name="EdepCatalogWrites",
-        description="Publicación de fichas, linaje y resultados del laboratorio",
-        rules=[
-            dict(
-                name="write_edep",
-                effect="allow",
-                resources=[
-                    "table",
-                    "testDefinition",
-                    "testCase",
-                    "testSuite",
-                    "dataContract",
-                    "metric",
-                    "mlmodel",
-                ],
-                operations=[
-                    "Create",
-                    "ViewAll",
-                    "EditDescription",
-                    "EditTags",
-                    "EditDomains",
-                    "EditOwners",
-                    "EditLineage",
-                    "CreateTests",
-                    "EditTests",
-                    "EditEntityRelationship",
-                    "EditTestDefinitionLibrary",
-                ],
-            )
-        ],
-    )
-    role = admin.put("roles", name=role_name, policies=[policy["name"]])
-    user = admin.entity("users", PUBLISHER, missing=True, fields="roles")
-    if not user:
-        admin.call(
-            "POST",
-            "users",
-            dict(
-                name=PUBLISHER,
-                email=PUBLISHER + "@openmetadata.org",
-                displayName="Publicador de metadatos EDEP",
-                roles=[role["id"]],
-                isAdmin=False,
-                password=password,
-                confirmPassword=password,
-                createPasswordType="ADMIN_CREATE",
-            ),
-        )
-        user = admin.entity("users", PUBLISHER, fields="roles")
-    if user.get("isAdmin"):
-        raise PermissionError("La cuenta del publicador no puede ser administradora")
-    if {r["name"] for r in user["roles"]} == {"DataSteward"}:
-        response = admin.session.patch(
-            admin.base + "users/" + user["id"],
-            headers={"Content-Type": "application/json-patch+json"},
-            json=[dict(op="replace", path="/roles", value=[dict(id=role["id"], type="role")])],
-            timeout=15,
-        )
-        response.raise_for_status()
-        user = admin.entity("users", PUBLISHER, fields="roles")
-    if {r["name"] for r in user["roles"]} != {role_name}:
-        raise PermissionError("Rol del publicador incompatible")
+    # OpenMetadata valida las referencias de la condición al registrar la política.
+    # En una instalación nueva todavía no existen el servicio ni las etiquetas.
+    provision_assets(admin)
+    provision_writer(admin, password)
+
+
+def provision_assets(admin):
     admin.put(
         "services/databaseServices",
         name="edep_lake",
@@ -151,34 +117,74 @@ def provision(admin, password):
             database="edep_lake.edep",
             description="Tablas Iceberg " + name,
         )
-    admin.put(
-        "domains",
-        name="PagosEDEP",
-        domainType="Source-aligned",
-        description="Pagos, liquidaciones y disputas sintéticas",
+    ensure_organization(admin)
+    ensure_vocabulary(admin)
+
+
+def provision_writer(admin, password):
+    role_name = "EdepMetadataWriter"
+    policy = admin.put(
+        "policies",
+        name="EdepCatalogWrites",
+        description="Publicación de fichas, linaje y resultados del laboratorio",
+        rules=[
+            dict(
+                name="write_edep",
+                effect="allow",
+                resources=[
+                    "table",
+                    "testDefinition",
+                    "testCase",
+                    "testSuite",
+                    "dataContract",
+                    "metric",
+                    "mlmodel",
+                ],
+                operations=[
+                    "Create",
+                    "ViewAll",
+                    "EditDescription",
+                    "EditTags",
+                    "EditDomains",
+                    "EditOwners",
+                    "EditLineage",
+                    "CreateTests",
+                    "EditTests",
+                    "EditEntityRelationship",
+                    "EditTestDefinitionLibrary",
+                ],
+            ),
+            PROFILE_RULE,
+        ],
     )
-    admin.put(
-        "classifications",
-        name="EdepProteccion",
-        description="Clasificación operativa del laboratorio",
-    )
-    for name in ("Sintetico", "Restringido"):
-        admin.put(
-            "tags",
-            name=name,
-            classification="EdepProteccion",
-            description="Datos del laboratorio de tipo " + name,
+    role = admin.put("roles", name=role_name, policies=[policy["name"]])
+    user = admin.entity("users", PUBLISHER, missing=True, fields="roles")
+    if not user:
+        admin.call(
+            "POST",
+            "users",
+            dict(
+                name=PUBLISHER,
+                email=PUBLISHER + "@openmetadata.org",
+                displayName="Publicador de metadatos EDEP",
+                roles=[role["id"]],
+                isAdmin=False,
+                password=password,
+                confirmPassword=password,
+                createPasswordType="ADMIN_CREATE",
+            ),
         )
-    admin.put("glossaries", name="EdepFinanzas", description="Vocabulario financiero sintético")
-    for name, description in {
-        "Captura": "Pago capturado dentro de la autorización",
-        "Liquidacion": "Neto informado tras comisiones y ajustes incluidos",
-        "Disputa": "Reclamación asociada a una captura",
-    }.items():
-        admin.put("glossaryTerms", glossary="EdepFinanzas", name=name, description=description)
-    admin.put(
-        "dataProducts",
-        name="EdepPagos",
-        domains=["PagosEDEP"],
-        description="Datos conformados de pagos y liquidaciones",
-    )
+        user = admin.entity("users", PUBLISHER, fields="roles")
+    if user.get("isAdmin"):
+        raise PermissionError("La cuenta del publicador no puede ser administradora")
+    if {r["name"] for r in user["roles"]} == {"DataSteward"}:
+        response = admin.session.patch(
+            admin.base + "users/" + user["id"],
+            headers={"Content-Type": "application/json-patch+json"},
+            json=[dict(op="replace", path="/roles", value=[dict(id=role["id"], type="role")])],
+            timeout=15,
+        )
+        response.raise_for_status()
+        user = admin.entity("users", PUBLISHER, fields="roles")
+    if {r["name"] for r in user["roles"]} != {role_name}:
+        raise PermissionError("Rol del publicador incompatible")
