@@ -120,12 +120,12 @@ def databases():
 
 
 def grant(control):
+    with control.transaction():
+        control.execute(Path(__file__).with_name("grafana_readonly.sql").read_text())
     control.execute("""
         GRANT TEMPORARY ON DATABASE platform_control TO stream_writer;
         GRANT CONNECT ON DATABASE platform_control TO ingest,stream_writer,grafana_reader,publisher;
         GRANT USAGE ON SCHEMA control TO ingest,stream_writer,publisher;
-        GRANT USAGE ON SCHEMA ops_reporting TO grafana_reader;
-        GRANT SELECT ON ALL TABLES IN SCHEMA ops_reporting TO grafana_reader;
         GRANT SELECT,INSERT,UPDATE ON control.data_batch,control.pipeline_checkpoint,control.sftp_observation,control.sftp_signal TO ingest;
         GRANT SELECT,INSERT ON control.data_publication,control.extraction_window,control.sftp_pending,control.file_registry,control.sftp_capture TO ingest;
         GRANT INSERT ON control.metadata_outbox,control.source_ingestion_observation,control.crypto_operation,control.crypto_key_retention TO ingest;
@@ -274,6 +274,8 @@ def main():
             GRANT SELECT ON ops.active_release,ops.gold_release,ops.publication_ledger TO semantic_publisher;
             GRANT SELECT,INSERT ON ops.semantic_release_ledger,ops.semantic_manifest,
                 ops.active_semantic_release,ops.semantic_proposal TO semantic_publisher;
+            GRANT SELECT,INSERT(run_id,source_release_id,target_release_id,reason)
+                ON ops.semantic_rollback TO semantic_publisher;
             GRANT UPDATE(status,committed_at) ON ops.semantic_release_ledger TO semantic_publisher;
             GRANT UPDATE(tests,catalog,validated_at,published_at,acknowledged_at)
                 ON ops.semantic_manifest TO semantic_publisher;
@@ -334,6 +336,7 @@ def main():
                 "lakehouse/silver/settlements",
                 "lakehouse/silver/payments",
                 "lakehouse/silver/authorizations",
+                "lakehouse/silver/terminals",
             ],
         ),
         ("lab_reader", "lab_reader", ["format-lab/runs", "lakehouse/lab"]),

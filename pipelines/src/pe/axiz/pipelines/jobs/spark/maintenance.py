@@ -34,12 +34,15 @@ def iceberg(spark, source):
         )
 
     before = inventory()
+    reader = spark.sql(f"SELECT * FROM {ref} VERSION AS OF {before['snapshot']}")
+    check(reader, source["after"])
     spark.sql(f"""CALL lake.system.rewrite_data_files(table=>'{name}',options=>map(
         'min-input-files','2','rewrite-all','true','target-file-size-bytes','134217728'))""").collect()
     spark.sql(f"CALL lake.system.rewrite_manifests(table=>'{name}')").collect()
     after = inventory()
     if after["files"] >= before["files"] or after["snapshot"] == before["snapshot"]:
         raise ValueError("No se compactaron los ficheros Iceberg")
+    check(reader, source["after"])
     check(spark.table(ref), source["after"])
     check(spark.sql(f"SELECT * FROM {ref} VERSION AS OF {before['snapshot']}"), source["after"])
     for which, signature in (("original", "before"), ("current", "after")):
@@ -50,6 +53,7 @@ def iceberg(spark, source):
         after=after,
         protected=[source["original"], source["current"]],
         expired=0,
+        reader_verified=True,
         sha256=source["after"],
     )
 
@@ -88,7 +92,10 @@ def delta(spark, source, run):
     ):
         raise ValueError("Retención Delta no confirmada")
     before = inventory()
+    reader = spark.read.format("delta").option("versionAsOf", before["version"]).load(path)
+    check(reader, source["after"])
     spark.sql(f"OPTIMIZE {ref}").collect()
+    check(reader, source["after"])
     after = inventory()
     if after["files"] >= before["files"] or after["version"] <= before["version"]:
         raise ValueError("No se compactaron los ficheros Delta")
@@ -123,6 +130,7 @@ def delta(spark, source, run):
         if len(parts) != 1:
             raise ValueError("Salida Parquet inesperada")
         check(spark.read.parquet(uri + "/parquet"), source["after"])
+        check(original, source["after"])
         check(spark.read.parquet(*files), source["after"])
     return dict(
         table=path,
@@ -132,6 +140,7 @@ def delta(spark, source, run):
         vacuum_dry_run=candidates,
         retention=retention,
         removed=0,
+        reader_verified=True,
         parquet=dict(before=len(files), after=parts),
         sha256=source["after"],
     )

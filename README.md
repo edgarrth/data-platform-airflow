@@ -157,6 +157,35 @@ F01 comprueba la aprobación y la firma del artefacto antes de iniciar una gener
 
 La inferencia de M07 acepta un corte histórico explícito `{"business_date":"2025-09-04"}` del conjunto sintético. M08 y M09 aceptan `as_of` en formato ISO con zona horaria. Para evaluar usar semanas ya maduras con predicciones publicadas. Insuficiencia de muestras es un resultado de datos. Un error de ejecución se investiga en el log de la tarea.
 
+### Control de versiones semánticas
+
+La CLI admite los contratos revisados que corresponden a la versión instalada. El plan informa diferencias por vista y métrica. Las fórmulas se identifican por hash. Cambiar una firma o una expresión requiere revisión y una nueva versión del código. La importación crea un archivo nuevo sin sustituir el original. Desde la raíz se puede comprobar el ciclo con un directorio vacío.
+
+```bash
+mkdir -p artifacts/semantic
+make semantic-author ARGS="export --output artifacts/semantic/payments.json"
+make semantic-author ARGS="validate --file artifacts/semantic/payments.json"
+make semantic-author ARGS="plan --file artifacts/semantic/payments.json"
+make semantic-author ARGS="import --file artifacts/semantic/payments.json --output artifacts/semantic/verified.json"
+make semantic-author ARGS="test"
+```
+
+Para publicar el contrato revisado se usa `make semantic-author ARGS="publish --file artifacts/semantic/verified.json"`. La orden solicita P28 y P29 mediante la API de Airflow. El rol lector se mantiene separado. Para rollback se requiere una versión anterior ya certificada. Ejecutar `make semantic-author ARGS="rollback --expected $ACTIVE_ID --target $PRIOR_ID --reason 'Recuperar la versión revisada' "` sólo con la orden de cambio correspondiente. P29 bloquea los dos punteros, comprueba firmas, linaje y cardinalidades y registra el cambio en `ops.semantic_rollback`. Tras el commit, comprobar el acuse del catálogo y las consultas de regresión.
+
+### Validación operativa y recuperación
+
+| Prueba | Qué demuestra |
+|---|---|
+| `make test-retention` | Comprueba P19 con PostgreSQL y RustFS temporales. Simula la antigüedad de un residuo de Parquet, ensaya el borrado condicional y comprueba que conserve el manifest y el resto del experimento. |
+| `make test-restore` | Exporta snapshots lógicos de control, warehouse, Polaris y source. Restaura por tubería en PostgreSQL temporal sin red, compara conteos y huellas de todas las tablas y lee el contexto semántico. Cada base tiene su propio corte. El ensayo no incluye objetos S3, secretos ni checkpoints. |
+| `make test-format-recovery` | Usa un experimento nuevo con Spark. Interrumpe el proceso después de los cambios en Iceberg y Delta y antes del recibo. Otro driver comprueba las versiones históricas y la huella final. Si no puede determinar el estado queda bloqueado por `COMMIT_UNKNOWN`. |
+| `make test-broker-replay` | Relee particiones sin confirmar offsets. Compara las claves, valores y cabeceras con Bronze, incluidos valores nulos. Si venció la retención, informa `archive_only` y termina con estado parcial. Conservar el ledger y los checkpoints. |
+| `make report-models` | M08 informa el desempeño de cohortes maduras. M09 mide PSI y KS agrupado sobre features y score. M10 sincroniza las fichas de cada versión y confirma el resultado mediante lectura del catálogo. Las cohortes insuficientes conservan su estado. |
+
+G03 registra DQ-PPT-01 a DQ-PPT-16 en las columnas de `silver.payments` y `silver.terminals`. Las bandas de importes y de dispersión corresponden al generador base de 5 a 1500 por moneda. La regla local de Haversine usa un radio de 500 metros y una cuadrícula sintética. P26 relee los controles y comprueba que correspondan al snapshot que intenta publicar.
+
+G04 solicita la aplicación nativa [Data Insights](http://127.0.0.1:8585/data-insights). Los objetivos de descripción y propiedad son del 100 % y vencen a los 365 días de su creación. Revisarlos antes del vencimiento. La cuenta publicadora tiene permiso de ejecución condicionado a la propiedad de la aplicación. El informe global de OpenMetadata y el inventario financiero de 25 tablas tienen denominadores independientes. G6 comprueba ambos y la configuración de actividad. La comprobación ampliada de las 45 tablas declaradas se ejecuta con `make test-catalog` después de cargar también historia de riesgo y semántica.
+
 ## Comprobaciones locales
 
 Usar Linux, Bash, Make, ShellCheck y un entorno de desarrollo con Python 3.12. [requirements-dev.txt](requirements-dev.txt) contiene las herramientas locales. [locks](locks) separa las dependencias de Airflow, plataforma, ML, conectores, lectura analítica, criptografía y Spark.
@@ -495,6 +524,22 @@ La [clasificación inicial](pipelines/config/processing_registry.yaml) contiene 
 <!-- acceptance:end -->
 
 Tras modificar la matriz, regenerar la tabla con `.venv/bin/python -m scripts.acceptance --write`. El control `make contracts` detecta discrepancias.
+
+### Retención de staging del laboratorio
+
+P19 acepta una simulación con `{"scope":"P22_STAGING","experiment":"UUID_DEL_EXPERIMENTO"}`. Se limita a objetos `part-*.parquet` bajo `format-lab/runs/<experimento>/<escritura>/parquet/_temporary/`. La ruta se deriva del UUID de P22. Se descartan las referencias publicadas y los objetos de los últimos 90 días. El experimento también debe haber terminado hace más de 90 días y su manifest debe superar la verificación de integridad. Cada orden admite hasta cien objetos.
+
+El operador revisa la fila de `control.operation_report` con el proceso P19 y el identificador de la simulación. Un administrador independiente registra en [staging_retention_approval](infrastructure/init/migrations/platform_control/V0036__staging_retention.sql) un UUID de aprobación, el experimento, el identificador del dry run, su `inventory_sha256` y una caducidad de hasta 24 horas. La segunda ejecución requiere el mismo experimento, `"dry_run": false` y `approval_id`. El proceso adquiere el bloqueo del escritor, verifica el inventario y vuelve a comprobar la ausencia de cada archivo tras el borrado condicional por ETag. La intención se confirma en PostgreSQL antes del primer borrado. Si el proceso se interrumpe se debe recuperar el mismo run de Airflow. Ese run conserva el inventario incluso al vencer la aprobación. El resultado distingue los borrados confirmados por el intento final de los objetos ya ausentes al recuperar. Si el manifiesto es anterior a la ruta determinista, contiene rutas temporales o hay más de cien residuos, la operación se detiene sin borrar. Las rutas de Delta, Iceberg, los checkpoints y los savepoints quedan fuera del alcance de esta política.
+
+### Pruebas adicionales de gobierno, recuperación y modelos
+
+`make validate-all` comprueba en cada modalidad el inventario de las 21 vistas autorizadas a Grafana. En una transacción que termina con rollback crea una vista nueva, verifica que no sea accesible, le concede un permiso sobrante y comprueba que la [política de lectura](infrastructure/init/grafana_readonly.sql) lo retire. La política se aplica también en cada arranque de platform-init.
+
+Tras la publicación financiera se comparan las métricas con un [cálculo independiente](tests/integration/semantic/oracle.py) sobre pagos capturados. El controlador conserva el resultado en `independent.json` junto con la relectura de Kafka. Ejecuta después los pasos de historial de P09, P27, P16 y P26 sobre el Gold certificado. Con las tres tablas históricas Silver y las tres Gold visibles, `make demo-governance` ejecuta los controles de catálogo, linaje y las once áreas DAMA. El ensayo continúa con M01, dos ajustes de cada familia y la validación M05. Cada corrida debe generar un identificador propio. Se comparan población, entorno, umbral, decisión y métricas sobre un mismo corte. El tiempo de ejecución y los identificadores del artefacto se registran por separado. El proceso termina antes de la autorización independiente de M06.
+
+El modo predeterminado conserva la semilla original. Para un proyecto nuevo de laboratorio, `SCENARIO=risk_stress_v1` permite ensayar una campaña de fraude sintético y `DATA_SCALE=small` aumenta la población de comercios. El escenario forma parte de la identidad del proyecto. Se conservan los hechos de entrada, la disponibilidad y la censura de la misma semilla. No se pueden trasladar resultados entre escenarios ni usar el holdout para recalibrar umbrales.
+
+En la prueba de formatos se interrumpen los drivers de laboratorio, se reconcilian las escrituras y se reinicia únicamente el Polaris temporal. Se verifica que el catálogo conserve los metadatos y rechace un commit obsoleto y se leen los dos snapshots con PyIceberg usando el rol lector.
 
 ### Verificación de un candidato
 

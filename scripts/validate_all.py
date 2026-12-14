@@ -4,13 +4,22 @@ import argparse
 import json
 import shutil
 import subprocess
+from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import uuid4
 from xml.etree import ElementTree
 
-from scripts import initial_windows, mongo_checks, reporting_checks, settlement_checks
+from scripts import (
+    format_checks,
+    initial_windows,
+    insights_checks,
+    mongo_checks,
+    reporting_checks,
+    risk_trial,
+    settlement_checks,
+)
 from scripts.acceptance import load_matrix
 from scripts.evidence import ROOT
 from scripts.financial_trial import CASES, validate_report
@@ -171,7 +180,12 @@ def runtime_receipts(run, folder, mode, candidate):
         proofs.append(proof)
     receipt(folder, mode, "AT-89", candidate, proofs)
     baseline = dest / "reporting.json"
-    for case, passed in reporting_checks.evaluate(json.loads(baseline.read_text())).items():
+    observed = json.loads(baseline.read_text())
+    (provisioning,) = (dest / "checks/G0").glob("*/provisioning.json")
+    observed["datasource_identity"] = json.loads(provisioning.read_text()).get(
+        "datasource_identity"
+    )
+    for case, passed in reporting_checks.evaluate(observed).items():
         receipt(
             folder,
             mode,
@@ -190,6 +204,27 @@ def runtime_receipts(run, folder, mode, candidate):
     receipt(
         folder, mode, "AT-179", candidate, [*proofs, mongo, bronze], "PASS" if valid else "FAILED"
     )
+    formats = dest / "formats.json"
+    report = json.loads(formats.read_text())
+    outcomes = (
+        dict.fromkeys(("FT-16", "FT-17", "FT-18", "AT-23", "AT-24"), False)
+        if "error" in report
+        else format_checks.evaluate(report)
+    )
+    try:
+        outcomes["AT-25"] = (
+            outcomes["FT-16"] and outcomes["FT-17"] and format_checks.equivalent(report)
+        )
+    except (KeyError, TypeError, ValueError):
+        outcomes["AT-25"] = False
+    try:
+        outcomes["AT-26"] = (
+            outcomes["FT-16"] and outcomes["FT-17"] and format_checks.protected(report)
+        )
+    except (KeyError, TypeError, ValueError):
+        outcomes["AT-26"] = False
+    for case, passed in outcomes.items():
+        receipt(folder, mode, case, candidate, [*proofs, formats], "PASS" if passed else "FAILED")
     financial_receipts(folder, mode, candidate, dest, proofs, result["project"])
 
 
@@ -205,6 +240,18 @@ def financial_receipts(folder, mode, candidate, dest, proofs, project):
         if coverage["status"] != "PASS" or initial_windows.pending(coverage["windows"], seed):
             raise ValueError("Faltan ventanas iniciales")
         demos.append(windows)
+        separate = dest / "independent.json"
+        extra = json.loads(separate.read_text())
+        semantic = extra.get("semantic", {})
+        if (
+            semantic.get("status") != "PASS"
+            or semantic.get("release") != summary["checks"]["semantic"]
+        ):
+            status = "FAILED"
+        demos.append(separate)
+        risk_receipts(
+            folder, mode, candidate, dest, [*proofs, financial, *demos], summary["checks"]["gold"]
+        )
         restored = dest / "semantic-access.json"
         access = json.loads(restored.read_text())
         valid = (
@@ -221,6 +268,15 @@ def financial_receipts(folder, mode, candidate, dest, proofs, project):
             [*proofs, financial, restored],
             "PASS" if valid else "FAILED",
         )
+        native = dest / "insights.json"
+        receipt(
+            folder,
+            mode,
+            "AT-148",
+            candidate,
+            [*proofs, financial, native, *demos],
+            "PASS" if insights_checks.covered(json.loads(native.read_text())) else "FAILED",
+        )
         audit = dest / "settlements.json"
         details = json.loads(audit.read_text())
         receipt(
@@ -236,6 +292,88 @@ def financial_receipts(folder, mode, candidate, dest, proofs, project):
         )
     for case in CASES:
         receipt(folder, mode, case, candidate, [*proofs, financial, *demos], status)
+
+
+def fixture_checks(path):
+    if not path.is_file():
+        return False
+    try:
+        report = ElementTree.parse(path)
+    except ElementTree.ParseError:
+        return False
+    tests = report.findall(".//testcase")
+    names = {t.attrib.get("name", "") for t in tests}
+    return (
+        not any(report.findall(".//" + k) for k in ("skipped", "failure", "error"))
+        and {
+            "test_independent_oracle_and_calibration_edges",
+            "test_metrics_and_invalid_scores",
+            "test_embargo_and_coverage",
+        }
+        <= names
+        and len([n for n in names if n.startswith("test_insufficient[")]) >= 4
+    )
+
+
+def risk_receipts(folder, mode, candidate, dest, proofs, gold):
+    history = dest / "risk.json"
+    data = json.loads(history.read_text())
+    checks = dest / "checks/G0"
+    graphs = sorted(checks.glob("*/dag-graph.json"))
+    catalog = sorted(checks.glob("*/catalog-bindings.json"))
+    inventory = sorted(checks.glob("*/governance-inventory.json"))
+    assets = [*proofs, history, *graphs, *catalog, *inventory]
+    valid = False
+    if data.get("governance") and graphs and len(catalog) == len(inventory) == 1:
+        audit = json.loads(catalog[0].read_text())
+        dama = json.loads(inventory[0].read_text())
+        valid = bool(
+            audit["status"] == dama["status"] == "PASS"
+            and len({r["area"] for r in dama["rows"]}) == 11
+            and all(r["columns"] and r["contract"] and r["task"] for r in dama["rows"])
+            and not audit["missing"]
+            and not audit["errors"]
+            and audit["counts"]["assets"] == len(audit["expected"]) == 45
+            and audit["counts"]["edges"] >= 47
+        )
+    receipt(folder, mode, "AT-155", candidate, assets, "PASS" if valid else "FAILED")
+    runs = defaultdict(set)
+    for path in checks.glob("*/airflow-demo.json"):
+        demo = json.loads(path.read_text())
+        for name, info in demo["dags"].items():
+            if info["state"] == "success" and info["run_type"] == "manual":
+                runs[name].add(info["dag_run_id"])
+    manual = bool(graphs) and all(
+        entry["dag"] == name and entry["schedule"] is None
+        for path in graphs
+        for code, name in zip(("M02", "M03", "M04"), risk_trial.TRAINING, strict=True)
+        for entry in [json.loads(path.read_text())["dags"][code]]
+    )
+    try:
+        trained = (
+            manual
+            and all(len(runs[name]) == 2 for name in risk_trial.TRAINING)
+            and risk_trial.reproducible(data, gold)
+        )
+    except (ValueError, KeyError, TypeError):
+        trained = False
+    receipt(folder, mode, "AT-104", candidate, assets, "PASS" if trained else "FAILED")
+    verified = data.get("verified", {})
+    fixtures = dest / "ml-fixtures.xml"
+    if fixtures.is_file():
+        assets.append(fixtures)
+    matched = bool(
+        fixture_checks(fixtures)
+        and data.get("null_projection") is True
+        and trained
+        and len(verified) == 6
+        and all(
+            verified.get(t["candidate"])
+            == dict(family=t["family"], count=t["metrics"]["count"], bins=10)
+            for t in data["trials"]
+        )
+    )
+    receipt(folder, mode, "AT-110", candidate, assets, "PASS" if matched else "FAILED")
 
 
 def main():

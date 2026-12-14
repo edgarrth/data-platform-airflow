@@ -7,6 +7,8 @@ from ..governance.catalog import Catalog
 from ..governance.fields import FACTS, SILVER
 from ..governance.inventory import BASE, metadata
 from ..governance.lineage import reconcile
+from ..governance.ownership import team_name
+from . import cards
 from .datasets import MODELS, read
 
 ALGORITHMS = {
@@ -105,7 +107,7 @@ def verify_definition(model, family, features):
         raise ValueError("La definición ML en el catálogo requiere revisión independiente")
 
 
-def register(catalog, family):
+def register(catalog, family, description):
     name = MODELS[family]
     parent = catalog.entity("tables", BASE + "gold." + FACTS[family])
     features = []
@@ -122,7 +124,7 @@ def register(catalog, family):
             )
         )
     fqn = "edep_ml." + name
-    fields = "mlFeatures,domains,dataProducts"
+    fields = "mlFeatures,domains,dataProducts,owners"
     model = catalog.entity("mlmodels", fqn, fields=fields, missing=True)
     if model is None:
         catalog.call(
@@ -134,13 +136,14 @@ def register(catalog, family):
                 algorithm=ALGORITHMS[family],
                 target="label",
                 mlFeatures=features,
-                description="Modelo de laboratorio sobre población sintética. Sin decisiones de crédito o bloqueo. Revisar evaluación y versión en Grafana.",
+                description=cards.HEADER,
                 domains=["PagosEDEP"],
                 dataProducts=["EdepPagos"],
             ),
         )
         model = catalog.entity("mlmodels", fqn, fields=fields)
     verify_definition(model, family, features)
+    cards.publish(catalog, model, team_name(FACTS[family]), description)
     catalog.put(
         "lineage",
         edge=dict(
@@ -157,7 +160,13 @@ def register(catalog, family):
 def sync(db):
     with closing(Catalog()) as catalog:
         for family, name in MODELS.items():
-            identity = register(catalog, family)
+            description, events = cards.render(db, name)
+            identity = register(catalog, family, description)
+            if events:
+                db.execute(
+                    """UPDATE control.metadata_outbox SET status='DELIVERED' WHERE event_id=ANY(%s) AND status='PENDING' AND event_type='ML_EVALUATION'""",
+                    (events,),
+                )
             db.execute(
                 """INSERT INTO ml_control.governance(candidate_id,entity_id,sha256)
               SELECT candidate_id,%s,sha256 FROM ml_control.candidate WHERE model_id=%s ON CONFLICT DO NOTHING""",

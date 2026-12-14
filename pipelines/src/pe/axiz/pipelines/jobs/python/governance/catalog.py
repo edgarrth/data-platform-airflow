@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import requests
 
+from . import insights
 from .ownership import ensure_organization
 from .vocabulary import ensure_vocabulary
 
@@ -119,6 +120,31 @@ def provision_assets(admin):
         )
     ensure_organization(admin)
     ensure_vocabulary(admin)
+    assign_namespaces(admin)
+
+
+def assign_namespaces(admin):
+    for name, team, schemas in (
+        ("edep_lake.edep", "data_governance", ("silver", "gold", "gold_ml")),
+        ("edep_pg.warehouse", "payments_data", ("gold_store", "semantic_candidate", "semantic")),
+    ):
+        ref = dict(type="team", id=admin.entity("teams", team)["id"])
+        for schema in ("", *schemas):
+            path = "databaseSchemas" if schema else "databases"
+            fqn = name + "." + schema if schema else name
+            doc = admin.entity(path, fqn, fields="owners")
+            if not doc.get("owners"):
+                admin.patch(
+                    path,
+                    doc["id"],
+                    [
+                        dict(op="test", path="/version", value=doc["version"]),
+                        dict(op="add", path="/owners", value=[ref]),
+                    ],
+                )
+                doc = admin.entity(path, fqn, fields="owners")
+            if {o["id"] for o in doc["owners"]} != {ref["id"]}:
+                raise ValueError("Revisar responsable de " + fqn)
 
 
 def provision_writer(admin, password):
@@ -155,6 +181,7 @@ def provision_writer(admin, password):
                 ],
             ),
             PROFILE_RULE,
+            insights.RULE,
         ],
     )
     role = admin.put("roles", name=role_name, policies=[policy["name"]])
@@ -188,3 +215,4 @@ def provision_writer(admin, password):
         user = admin.entity("users", PUBLISHER, fields="roles")
     if {r["name"] for r in user["roles"]} != {role_name}:
         raise PermissionError("Rol del publicador incompatible")
+    insights.configure(admin, user)

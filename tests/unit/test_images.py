@@ -57,3 +57,10 @@ def test_tags_match_locked_versions():
         if repository == "docker.getcollate.io/openmetadata/server":
             service = "openmetadata"
         assert tags[service.upper().replace("-", "_") + "_IMAGE_TAG"] == tag
+
+
+def test_platform_includes_grafana_grants():
+    policy = ROOT / "infrastructure/init/grafana_readonly.sql"
+    rules = ROOT / "infrastructure/images/runtime/platform/Dockerfile.dockerignore"
+    assert policy.is_file()
+    assert "!" + policy.relative_to(ROOT).as_posix() in rules.read_text().splitlines()

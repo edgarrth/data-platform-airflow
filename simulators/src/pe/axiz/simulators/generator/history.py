@@ -7,6 +7,7 @@ from random import Random
 
 def history(model):
     rng = Random(model.seed + 7103)
+    stress = Random(model.seed + 7104) if model.scenario == "risk_stress_v1" else None
     # Cortes semanales durante dos años, con 13 semanas para observar los resultados.
     for week in range(105):
         day = model.start + timedelta(weeks=week - 104)
@@ -54,6 +55,12 @@ def history(model):
                 resolved = day + timedelta(days=horizon + rng.randint(0, 3))
                 event_day = day + timedelta(days=rng.randint(1, horizon)) if bad else None
                 status = "OPEN" if rng.random() < 0.02 else "FINAL"
+                # Escenario alternativo. El flujo independiente conserva todas las
+                # observaciones, fechas de corte y censuras de la población original.
+                if stress is not None and family == "fraud":
+                    campaign = anomaly and (activity >= 32 or ratio >= 0.75)
+                    bad = stress.random() < 1 / (1 + math.exp(-(risk + (5.0 if campaign else 0))))
+                    event_day = day + timedelta(days=stress.randint(1, horizon)) if bad else None
                 # Los hechos de resultado no forman parte de la observación al corte.
                 yield dict(
                     source_id=key,

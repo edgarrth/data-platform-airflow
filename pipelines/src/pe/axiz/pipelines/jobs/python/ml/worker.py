@@ -12,7 +12,9 @@ def isolated(code, params):
     env = dict(
         PATH=os.environ["PATH"],
         HOME="/tmp",
-        PYTHONPATH="/opt/edep/ml-deps",
+        PYTHONPATH=os.pathsep.join(
+            filter(None, ("/opt/edep/ml-deps", os.environ.get("EDEP_DRIVER_PATH")))
+        ),
         OPENBLAS_NUM_THREADS="1",
         OMP_NUM_THREADS="1",
         MKL_NUM_THREADS="1",

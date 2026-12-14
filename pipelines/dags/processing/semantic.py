@@ -89,6 +89,11 @@ def publication():
     def resolve_candidate():
         from pe.axiz.pipelines.jobs.python.semantic.release import connection, verify
 
+        conf = get_current_context()["dag_run"].conf or {}
+        if conf:
+            from pe.axiz.pipelines.jobs.python.semantic.rollback import request
+
+            return request(conf)[1]
         with connection() as db:
             return verify(db, validated=True)[0]
 
@@ -97,6 +102,9 @@ def publication():
         from pe.axiz.pipelines.jobs.python.semantic.catalog import inspect
         from pe.axiz.pipelines.jobs.python.semantic.release import connection, verify
 
+        conf = get_current_context()["dag_run"].conf or {}
+        if conf:
+            return inspect(conf["expected"], active=True)
         with connection() as db:
             verify(db, key, True)
         return inspect(key)
@@ -106,6 +114,11 @@ def publication():
         from pe.axiz.pipelines.jobs.python.semantic.release import activate, connection
 
         with connection() as db:
+            ctx = get_current_context()
+            if ctx["dag_run"].conf:
+                from pe.axiz.pipelines.jobs.python.semantic.rollback import rollback
+
+                return rollback(db, ctx["dag_run"].conf, ctx["run_id"], refs)
             return activate(db, key, refs)
 
     @task

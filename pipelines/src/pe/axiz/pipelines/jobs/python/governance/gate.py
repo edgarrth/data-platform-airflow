@@ -2,6 +2,7 @@
 
 from contextlib import closing
 
+from . import column_checks, insights
 from .catalog import Catalog
 from .inventory import cuts, link, sync
 from .lineage import EDGES
@@ -31,6 +32,8 @@ def resolve(db):
 def synchronize(db, code):
     with closing(Catalog()) as client:
         result = PROCESSES[code](db, client)
+        if code == "G04":
+            insights.report(db, client)
     return len(result) if isinstance(result, dict) else result
 
 
@@ -43,7 +46,7 @@ def required_counts(db, ctx):
     return {
         "G01": ctx["tables"],
         "G02": len(EDGES),
-        "G03": tests + len(PROFILES) if tests else 0,
+        "G03": tests + len(PROFILES) + len(column_checks.RULES) if tests else 0,
         "G04": ctx["tables"],
     }
 

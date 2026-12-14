@@ -83,6 +83,7 @@ def verify(folder):
         "pipelines/dags",
         "pipelines/jobs",
         "simulators/src",
+        "semantic/src",
         "platform/data-engineering-sdk/src",
         "tests",
     )

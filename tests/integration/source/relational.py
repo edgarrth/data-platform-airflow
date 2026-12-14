@@ -1,10 +1,12 @@
 """Corte lógico compartido de P06, paginación y marcas UTC de la fuente real."""
 
+import json
 import os
 import secrets
 import subprocess
 import time
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -12,11 +14,13 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from pe.axiz.pipelines.jobs.python.ingestion.masters import encode
 from pe.axiz.pipelines.jobs.python.ingestion.relational import (
     MASTERS,
     extract_full_consistent,
     incremental,
 )
+from pe.axiz.pipelines.jobs.python.processing.conformance import history
 from psycopg import sql
 
 from infrastructure.init.migrate import migrate
@@ -81,8 +85,8 @@ def source(monkeypatch):
                 )
                 db.execute("""GRANT USAGE ON SCHEMA payments TO master_reader;
                    GRANT SELECT ON payments.customers,payments.cards,payments.merchants,payments.terminals TO master_reader;
-                   INSERT INTO payments.customers(customer_id,segment,country)
-                     SELECT 'c'||i,'retail','PE' FROM generate_series(1,5) i;
+                   INSERT INTO payments.customers(customer_id,segment,country,monthly_income)
+                     SELECT 'c'||i,'retail','PE',12345.60 FROM generate_series(1,5) i;
                    INSERT INTO payments.cards(card_id,customer_id,product,status)
                      SELECT 'tok_'||i,'c'||i,'debit','ACTIVE' FROM generate_series(1,5) i;
                    INSERT INTO payments.merchants(merchant_id,name_synthetic,mcc,status)
@@ -155,6 +159,28 @@ def slot_release_ms(db):
     pytest.fail("Slot de replicación retenido después del cierre")
 
 
+@pytest.mark.parametrize("amount", ["0.00", "9999999999999999.99", "0.01", None])
+def test_income_roundtrip(amount):
+    value = None if amount is None else Decimal(amount)
+    raw = dict(
+        customer_id="c1",
+        monthly_income=value,
+        country="PE",
+        segment="retail",
+        updated_at="2026-01-01T05:00:00Z",
+        source_version=1,
+    )
+    payload = json.loads(encode([raw]))
+    assert payload[0]["monthly_income"] == amount
+    assert history("customers", payload)[0]["monthly_income"] == value
+
+
+@pytest.mark.parametrize("value", ["Infinity", "-Infinity", "NaN"])
+def test_reject_nonfinite_income(value):
+    with pytest.raises(TypeError, match="Tipo de maestro"):
+        encode({"monthly_income": Decimal(value)})
+
+
 def test_consistency(source):
     db, config = source
 
@@ -171,6 +197,8 @@ def test_consistency(source):
         observed[table].extend(rows)
 
     cut, point, tables = extract_full_consistent(config, collect, page_size=2, timeout=30)
+    customers = json.loads(encode(observed["customers"]))
+    assert [row["monthly_income"] for row in customers] == ["12345.60"] * 5
     assert len(tables) == 4 and all(t.pages == 3 and t.rows == 5 for t in tables.values())
     assert all(row["source_version"] == 1 for values in observed.values() for row in values)
     assert db.execute(

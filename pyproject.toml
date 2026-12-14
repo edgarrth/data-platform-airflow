@@ -1,6 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["simulators/src", "pipelines/src"]
+pythonpath = ["simulators/src", "pipelines/src", "semantic/src"]
 addopts = "--strict-config --strict-markers --import-mode=importlib -ra"
 markers = ["integration: usa motores o servicios reales"]
 

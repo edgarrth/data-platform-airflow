@@ -1,6 +1,6 @@
 """Publicación CAS y evaluaciones sobre scores históricos inmutables."""
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid5
 
 import numpy as np
@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from ..processing.plans import digest
 from .cohort import decision, identity, performance, weekly
 from .portable import score
-from .training import CONTRACT, FEATURES, POLICY, distribution, evaluate, frame, load
+from .training import CONTRACT, FEATURES, POLICY, distribution, evaluate, frame, load, split
 
 
 def activate(db, approval):
@@ -49,15 +49,98 @@ def activate(db, approval):
         return str(key)
 
 
-def psi(baseline, values):
-    counts = distribution(values, baseline["edges"])["counts"]
+def stability(baseline, values):
+    """PSI y KS agrupado con los mismos cortes de la línea base."""
+    values = np.asarray(values, dtype=float)
+    valid = values[np.isfinite(values)]
+    if not valid.size or not sum(baseline["counts"]):
+        raise ValueError("Distribución sin soporte")
+    counts = distribution(valid, baseline["edges"])["counts"]
+    missing = int(values.size - valid.size)
 
     def normalized(array):
         x = np.asarray(array, dtype=float) + POLICY["smoothing"]
         return x / x.sum()
 
-    p, q = normalized(baseline["counts"]), normalized(counts)
-    return float(np.sum((q - p) * np.log(q / p)))
+    p, q = normalized([*baseline["counts"], 0]), normalized([*counts, missing])
+    return dict(
+        psi=float(np.sum((q - p) * np.log(q / p))),
+        ks_binned=float(np.max(np.abs(np.cumsum(p) - np.cumsum(q)))),
+        baseline=baseline,
+        observed=counts,
+        null_count=missing,
+        null_rate=missing / values.size,
+    )
+
+
+def psi(baseline, values):
+    return stability(baseline, values)["psi"]
+
+
+def drift_report(data, window, model, meta, scores):
+    if len(window) < POLICY["min_observations"]:
+        return dict(count=len(window), state="INSUFFICIENT_DATA")
+    baseline = meta.get("score_distribution")
+    if baseline is None:
+        train, _ = split(data, "training", CONTRACT["calibration_days"][0])
+        if len(train) != meta["training_rows"]:
+            raise ValueError("Línea base histórica divergente")
+        baseline = distribution(score(model, train[FEATURES].values)[1])
+    measurements = {
+        col: stability(meta["distributions"][col], window[col].values) for col in FEATURES
+    }
+    measurements["score"] = stability(baseline, window.source_id.map(scores).values)
+    drift = {name: row["psi"] for name, row in measurements.items()}
+    peak = max(drift.values())
+    return dict(
+        psi=drift,
+        distributions=measurements,
+        count=len(window),
+        category="SCORE_DRIFT" if peak == drift["score"] else "FEATURE_DRIFT",
+        state="CRITICAL"
+        if peak >= POLICY["psi_critical"]
+        else "DEGRADED"
+        if peak >= POLICY["psi_warning"]
+        else "HEALTHY",
+    )
+
+
+def persist(db, name, process, stamp, key, result):
+    instant = datetime.fromisoformat(stamp)
+    if not instant.tzinfo:
+        raise ValueError("Falta zona horaria del corte")
+    event = uuid5(key, process + "/" + instant.astimezone(UTC).isoformat())
+    with db.transaction():
+        db.execute(
+            """INSERT INTO ml_control.evaluation(model_id,process,as_of,candidate_id,result)
+          VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+            (name, process, stamp, key, Jsonb(result)),
+        )
+        persisted = db.execute(
+            "SELECT result FROM ml_control.evaluation WHERE model_id=%s AND process=%s AND as_of=%s AND candidate_id=%s",
+            (name, process, stamp, key),
+        ).fetchone()[0]
+        if persisted != result:
+            raise ValueError("Ya existe una evaluación con distinta cohorte para este corte")
+        payload = dict(
+            candidate_id=str(key),
+            process=process,
+            as_of=instant.astimezone(UTC).isoformat(),
+            state=result["state"],
+            result_sha256=digest(result).hex(),
+        )
+        db.execute(
+            """INSERT INTO control.metadata_outbox(event_id,entity_key,event_type,payload)
+                    VALUES(%s,%s,'ML_EVALUATION',%s) ON CONFLICT DO NOTHING""",
+            (event, name, Jsonb(payload)),
+        )
+        if not db.execute(
+            """SELECT 1 FROM control.metadata_outbox WHERE event_id=%s AND entity_key=%s
+                    AND event_type='ML_EVALUATION' AND payload=%s""",
+            (event, name, Jsonb(payload)),
+        ).fetchone():
+            raise ValueError("Evento de evaluación divergente")
+    return persisted["state"]
 
 
 def batch(db, name, key, cutoff):
@@ -132,21 +215,7 @@ def monitor(db, process, stamp):
         recent = recent[recent.source_id.isin(scores)]
         if process == "M09":
             window = recent[recent.t0.between(cutoff - timedelta(days=6), cutoff)]
-            if len(window) >= POLICY["min_observations"]:
-                drift = {
-                    col: psi(meta["distributions"][col], window[col].values) for col in FEATURES
-                }
-                peak = max(drift.values())
-                result = dict(
-                    psi=drift,
-                    count=len(window),
-                    category="FEATURE_DRIFT",
-                    state="CRITICAL"
-                    if peak >= POLICY["psi_critical"]
-                    else "DEGRADED"
-                    if peak >= POLICY["psi_warning"]
-                    else "HEALTHY",
-                )
+            result = drift_report(data, window, model, meta, scores)
         elif process == "M08":
             rows, cohort = weekly(recent, scores, cutoff, CONTRACT["models"][name]["horizon_days"])
             result = evaluate(
@@ -155,6 +224,7 @@ def monitor(db, process, stamp):
                 model["threshold"],
                 cohort["coverage"],
                 meta["baseline"],
+                schema=meta.get("evaluation_schema", 1),
             )
             ref = db.execute(
                 "SELECT metrics FROM ml_control.validation WHERE candidate_id=%s AND policy_version=%s AND decision='APPROVED'",
@@ -185,16 +255,5 @@ def monitor(db, process, stamp):
             dataset=meta["dataset"],
             artifact_sha256=meta["artifact"]["sha256"],
         )
-        db.execute(
-            """INSERT INTO ml_control.evaluation(model_id,process,as_of,candidate_id,result)
-          VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-            (name, process, stamp, key, Jsonb(result)),
-        )
-        persisted = db.execute(
-            "SELECT result FROM ml_control.evaluation WHERE model_id=%s AND process=%s AND as_of=%s AND candidate_id=%s",
-            (name, process, stamp, key),
-        ).fetchone()[0]
-        if persisted != result:
-            raise ValueError("Ya existe una evaluación con distinta cohorte para este corte")
-        results[name] = persisted["state"]
+        results[name] = persist(db, name, process, stamp, key, result)
     return results

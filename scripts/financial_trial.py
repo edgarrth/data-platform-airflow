@@ -33,22 +33,25 @@ STAGES = (
 CASES = ("AT-36", "AT-37", "AT-44")
 
 
-def probe(mode, project, script):
+def probe(mode, project, script, *, timeout=300, stream=False):
     if (
         not re.fullmatch(r"edep-test-[0-9a-f]{16}", project)
         or os.environ.get("COMPOSE_PROJECT_NAME") != project
     ):
         raise ValueError("Se requiere un proyecto de ensayo")
+    service = "spark-streaming" if stream else "airflow-worker"
+    interpreter = "python3" if stream else "python"
     if mode == "host":
-        args, env = command(inspect_services(), "airflow-worker", ["python", "-B", "-"])
+        args, env = command(inspect_services(), service, [interpreter, "-B", "-"])
     elif mode == "compose":
         args, env = (
-            [*COMPOSE, "-p", project, "exec", "-T", "airflow-worker", "python", "-B", "-"],
+            [*COMPOSE, "-p", project, "exec", "-T", service, interpreter, "-B", "-"],
             None,
         )
     else:
         raise ValueError("Modalidad incorrecta")
-    return json.loads(subprocess.check_output(args, env=env, input=script, text=True, timeout=300))
+    output = subprocess.check_output(args, env=env, input=script, text=True, timeout=timeout)
+    return json.loads(output.splitlines()[-1])
 
 
 def run(mode, project, platform, invoke, evidence, dc):
@@ -99,7 +102,43 @@ def run(mode, project, platform, invoke, evidence, dc):
             mode,
             checks,
         )
+        audit(
+            evidence / "insights.json",
+            lambda: json.loads(
+                invoke(
+                    [
+                        platform,
+                        "-m",
+                        "scripts.financial_trial",
+                        "--mode",
+                        mode,
+                        "--project",
+                        project,
+                        "--insights",
+                    ],
+                    360,
+                )
+            ),
+        )
         audit(evidence / "settlements.json", settlement_checks.audit, dc, invoke, checks["gold"])
+        audit(
+            evidence / "independent.json",
+            lambda: json.loads(
+                invoke(
+                    [
+                        platform,
+                        "-m",
+                        "scripts.financial_trial",
+                        "--mode",
+                        mode,
+                        "--project",
+                        project,
+                        "--checks",
+                    ],
+                    1500,
+                )
+            ),
+        )
 
 
 def audit(path, check, *args):
@@ -176,10 +215,52 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("compose", "host"), required=True)
     parser.add_argument("--project", required=True)
+    parser.add_argument("--metrics", action="store_true")
+    parser.add_argument("--checks", action="store_true")
+    parser.add_argument("--formats", action="store_true")
+    parser.add_argument("--insights", action="store_true")
     opts = parser.parse_args()
+    if opts.metrics:
+        source = (ROOT / "tests/integration/ml/metric_oracle.py").read_text()
+        print(json.dumps(probe(opts.mode, opts.project, source, timeout=900)))
+        return
+    if opts.checks:
+        results = {}
+        for key, test in [
+            ("semantic", "semantic/oracle.py"),
+            ("stream", "streaming/broker_replay.py"),
+        ]:
+            try:
+                results[key] = probe(
+                    opts.mode,
+                    opts.project,
+                    (ROOT / "tests/integration" / test).read_text(),
+                    timeout=720,
+                    stream=key == "stream",
+                )
+            except (ValueError, OSError, subprocess.SubprocessError) as failure:
+                results[key] = {"error": type(failure).__name__}
+        print(json.dumps(results))
+        return
+    if opts.formats:
+        from scripts.format_checks import run as formats
+
+        formats(opts.mode, opts.project)
+        return
     print(
         json.dumps(
-            probe(opts.mode, opts.project, (ROOT / "scripts/financial_checks.py").read_text())
+            probe(
+                opts.mode,
+                opts.project,
+                (
+                    ROOT
+                    / (
+                        "scripts/insights_checks.py"
+                        if opts.insights
+                        else "scripts/financial_checks.py"
+                    )
+                ).read_text(),
+            )
         )
     )
 

@@ -45,6 +45,40 @@ def inspect(api, expected):
     return dict(dashboards=boards, datasources=SOURCES, database=pg["jsonData"]["database"])
 
 
+def datasource_identity(api):
+    result = (
+        api.post(
+            "ds/query",
+            json={
+                "from": "now-5m",
+                "to": "now",
+                "queries": [
+                    {
+                        "refId": "A",
+                        "datasource": {
+                            "uid": "edep-postgres-ops",
+                            "type": "grafana-postgresql-datasource",
+                        },
+                        "rawSql": "SELECT current_user::text AS reader, current_database()::text AS database",
+                        "format": "table",
+                        "rawQuery": True,
+                        "intervalMs": 1000,
+                        "maxDataPoints": 1,
+                    }
+                ],
+            },
+        )
+        .raise_for_status()
+        .json()["results"]["A"]
+    )
+    if result.get("error") or len(result["frames"]) != 1:
+        return None
+    columns = result["frames"][0]["data"]["values"]
+    if columns != [["grafana_reader"], ["platform_control"]]:
+        return None
+    return [col[0] for col in columns]
+
+
 def main():
     import httpx
 
@@ -61,6 +95,10 @@ def main():
         base_url="http://127.0.0.1:3000/api", auth=("admin", key), timeout=15, trust_env=False
     ) as api:
         data = inspect(api, ready["dashboards"])
+        try:
+            data["datasource_identity"] = datasource_identity(api)
+        except (KeyError, ValueError, TypeError, httpx.HTTPError):
+            data["datasource_identity"] = None
     print(record("provisioning", dict(status="PASS", routes=routes, **data)).relative_to(ROOT))
 
 

@@ -153,7 +153,7 @@ def verify_assignment(item):
 
 def assignment(client, table, previous):
     """Migrar únicamente el propietario técnico conocido. Preservar vínculos adicionales."""
-    owners = {(r["type"], r["name"]) for r in previous.get("owners", [])}
+    owners = {(r["type"], r["name"]) for r in previous.get("owners", []) if not r.get("inherited")}
     name = team_name(table)
     if owners and owners not in ({("user", "edep_publisher")}, {("team", name)}):
         raise ValueError("Revisar propietario preexistente " + table)

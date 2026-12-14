@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 
 from scripts.evidence import ROOT, record
+from scripts.sftp_completion import committed
 
 FILES = (
     "settlements_ingestion",
@@ -85,11 +86,13 @@ def exercise(api, dags, timeout, *, conf=None, wait_for_windows=False):
                         continue
                     if not row["start_date"] or datetime.fromisoformat(row["start_date"]) < since:
                         continue
-                    if dag in EVENTS + FILES[:-1] and row["run_type"] != "asset_triggered":
+                    if dag in EVENTS and row["run_type"] != "asset_triggered":
                         continue
                     if row["state"] == "failed":
                         raise RuntimeError(f"Falló {dag} en {row['dag_run_id']}")
                     if row["state"] == "success":
+                        if dag in FILES[:-1] and not committed(api, dag, row):
+                            continue
                         completed[dag] = {
                             key: row[key]
                             for key in ("dag_run_id", "run_type", "start_date", "end_date", "state")
@@ -146,10 +149,7 @@ def main():
             initial = [
                 name
                 for name in FILES[:-1]
-                if not any(
-                    r["state"] == "success" and r["run_type"] == "asset_triggered"
-                    for r in api.runs(name)
-                )
+                if not any(committed(api, name, r) for r in api.runs(name))
             ]
             dags = [
                 *initial,

@@ -16,6 +16,30 @@ from pe.axiz.simulators.generator.history import history
 pytestmark = pytest.mark.integration
 
 
+def test_missing_values_do_not_fall_into_highest_bin():
+    from pe.axiz.pipelines.jobs.python.ml.lifecycle import stability
+
+    baseline = distribution(np.arange(120))
+    actual = stability(baseline, np.append(np.arange(120), np.nan))
+    assert actual["observed"] == baseline["counts"]
+    assert actual["null_count"] == 1 and actual["null_rate"] == pytest.approx(1 / 121)
+    assert actual["psi"] > 0
+    with pytest.raises(ValueError, match="soporte"):
+        stability(baseline, [np.nan])
+
+
+def test_selection_uses_frozen_thresholds_only():
+    from pe.axiz.pipelines.jobs.python.ml.training import POLICY, select_forest
+
+    x = np.arange(500).reshape(250, 2)
+    y = (x[:, 0] > 300).astype(int)
+    _, _, selected, audit = select_forest(x, y, x, y)
+    assert len(audit["trials"]) == len(POLICY["candidate_thresholds"]) * 3
+    chosen = audit["trials"][audit["selected"]]
+    assert chosen["threshold"] == selected and selected in POLICY["candidate_thresholds"]
+    assert chosen["fpr"] <= POLICY["max_fpr"] and chosen["recall"] >= POLICY["fraud_recall"]
+
+
 def test_canonical_rejects_leakage():
     row = next(history(Baseline()))
     canonical(row)
@@ -55,7 +79,26 @@ def test_insufficient(positive, coverage):
     rows["label"] = [1] * positive + [0] * (len(rows) - positive)
     result = evaluate(rows, np.zeros(len(rows)), 0.5, coverage, 0.5)
     assert result["state"] == "INSUFFICIENT_DATA"
-    assert "auc" not in result
+    for field in (
+        "auc",
+        "ap",
+        "gini",
+        "ks",
+        "precision",
+        "recall",
+        "fpr",
+        "f1",
+        "brier",
+        "log_loss",
+        "tn",
+        "tp",
+        "fn",
+        "fp",
+        "calibration",
+        "accuracy",
+        "decision_rate",
+    ):
+        assert result.get(field) is None
 
 
 def test_metrics_and_invalid_scores():
@@ -141,3 +184,51 @@ def test_healthy_degraded_and_insufficient_are_distinct():
         ({"state": "INSUFFICIENT_DATA"}, "INSUFFICIENT_DATA"),
     ):
         assert performance(base | delta, ref, "credit", POLICY) == expected
+
+
+def test_stress_preserves_observations_and_censoring():
+    base = Baseline()
+    scenario = Baseline(scenario="risk_stress_v1")
+    assert scenario.identity != base.identity
+    outcomes = [0, 0]
+    for original, alternate in zip(history(base), history(scenario), strict=True):
+        if original["family"] == "fraud":
+            for i, record in enumerate([original, alternate]):
+                outcomes[i] += bool(record["outcome"].pop("event_date"))
+        assert original == alternate
+    assert outcomes[1] > outcomes[0] > 0
+
+
+def test_independent_oracle_and_calibration_edges():
+    from pe.axiz.pipelines.jobs.python.ml.training import POLICY
+
+    from tests.integration.ml.metric_oracle import check, verify_decision
+
+    frame = cohort()
+    scores = np.tile([0.0, 0.25, 0.5, 0.5, 0.75, 1.0, 0.1, 0.9], 30)
+    observed = evaluate(frame, scores, 0.5, 1, 0.5)
+    check(frame.label.tolist(), scores.tolist(), 0.5, observed)
+    old = evaluate(frame, scores, 0.5, 1, 0.5, schema=1)
+    assert old == {k: v for k, v in observed.items() if k not in ("calibration", "decision_rate")}
+    assert observed["calibration"][1]["count"] == 30
+    assert observed["calibration"][9]["count"] == 60
+    assert observed["calibration"][3]["mean_score"] is None
+    perfect = frame.label.astype(float).to_numpy()
+    measured = evaluate(frame, perfect, 0.5, 1, 0.5) | {"latency_ms_per_row": 0.1}
+    spec = dict(policy=POLICY, family="fraud", threshold=0.5, baseline=0.5)
+
+    def verify(stats, decision):
+        verify_decision(frame, perfect.tolist(), 0.5, 1, spec, stats, decision)
+
+    verify(measured, "APPROVED")
+    verify(measured | {"latency_ms_per_row": POLICY["max_latency_ms_per_row"] + 1}, "REJECTED")
+    with pytest.raises(ValueError, match="Decisión"):
+        verify(measured, "REJECTED")
+    with pytest.raises(ValueError, match="referencia"):
+        verify(measured | {"baseline_brier": 0.1}, "APPROVED")
+    observed["calibration"][1]["count"] += 1
+    with pytest.raises(ValueError, match="divergente"):
+        check(frame.label.tolist(), scores.tolist(), 0.5, observed)
+    frame.loc[0, "label"] = 2
+    with pytest.raises(ValueError, match="binaria"):
+        evaluate(frame, scores, 0.5, 1, 0.5)

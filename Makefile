@@ -53,6 +53,10 @@ smoke-ml:
 	PYTHONPATH=artifacts/ml-deps:pipelines/src OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(ML_PYTHON) -m scripts.smoke_ml
 
 .PHONY: test-semantic
+.PHONY: semantic-author
+semantic-author:
+	PYTHONPATH=pipelines/src:semantic/src:. $(PYTHON) -m pe.axiz.semantic.authoring $(ARGS)
+
 test-semantic:
 	PYTHONPATH=artifacts/semantic-deps $(WORKER_PYTHON) -m pytest -q tests/integration/semantic/controls.py --junitxml=artifacts/reports/semantic.xml
 
@@ -127,7 +131,7 @@ smoke-silver: rest-images
 .PHONY: test-source
 test-source: wheel
 	uv pip install --offline --no-deps --reinstall --python $(WORKER_PYTHON) $(WHEELS)/axiz_pipelines-0.1.0-py3-none-any.whl
-	$(WORKER_PYTHON) -m pytest -q tests/integration/source/relational.py::test_consistency tests/integration/source/relational.py::test_outbox --junitxml=artifacts/reports/source.xml
+	$(WORKER_PYTHON) -m pytest -q tests/integration/source/relational.py -k 'consistency or outbox or income' --junitxml=artifacts/reports/source.xml
 
 .PHONY: smoke-masters test-master-commit
 smoke-masters: rest-images
@@ -230,6 +234,10 @@ test-models:
 report-airflow:
 	$(PLATFORM_PYTHON) -m scripts.implementation_report
 
+.PHONY: test-retention
+test-retention:
+	PYTHONPATH=pipelines/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/streaming/retention.py --junitxml=artifacts/reports/retention.xml
+
 .PHONY: test-activation
 test-activation:
 	bash tests/integration/ml/activation.sh
@@ -276,8 +284,20 @@ test-bronze:
 test-topics:
 	$(COMPOSE) run --no-deps -T --rm -e PYTHONPATH=/opt/edep -v "$(CURDIR)/tests/integration/streaming/topic_policy.py:/opt/tests/topic_policy.py:ro" --entrypoint python platform-init -B /opt/tests/topic_policy.py
 
+.PHONY: test-broker-replay
+.PHONY: test-format-recovery
+test-format-recovery:
+	$(COMPOSE) exec -T airflow-worker python -B - < tests/integration/lakehouse/interruption.py
+
+test-broker-replay:
+	$(COMPOSE) exec -T spark-streaming python3 -B - < tests/integration/streaming/broker_replay.py
+
 test-streaming: status test-topics
 	$(COMPOSE) run --no-deps -T --rm -e PYTHONPATH=/opt/edep -v "$(CURDIR)/infrastructure/init/streaming.py:/opt/edep/infrastructure/init/streaming.py:ro" -v "$(CURDIR)/tests/integration/streaming/windows.py:/opt/tests/windows.py:ro" --entrypoint python platform-init -B /opt/tests/windows.py
+
+.PHONY: test-restore
+test-restore:
+	$(PYTHON) -m scripts.restore_drill
 
 test-ingestion: test-source test-master-commit test-rest test-sftp test-quality
 

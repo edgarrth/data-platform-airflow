@@ -46,3 +46,23 @@ def test_reject_shared_state(project, tmp_path, resource):
         next(iter(project[resource].values()))["external"] = True
     with pytest.raises(ValueError):
         validate_project(project, "edep-test-abc", tmp_path)
+
+
+def test_only_record_diagnostic_types(tmp_path):
+    from scripts.task_diagnostics import failures
+
+    logs = tmp_path / "dag_id=master_data_ingestion/run_id=private/task_id=extract_full_consistent"
+    logs.mkdir(parents=True)
+    (logs / "attempt=1.log").write_text('{"level":"error","exception":"TypeError: private"}')
+    (logs / "attempt=2.log").write_text(
+        '{"level":"info","event":"AirflowFailException deprecated"}'
+    )
+    (logs / "attempt=3.log").symlink_to(logs / "attempt=1.log")
+    assert failures(tmp_path) == [
+        dict(
+            dag="master_data_ingestion",
+            task="extract_full_consistent",
+            attempt="1",
+            exceptions=["TypeError"],
+        )
+    ]

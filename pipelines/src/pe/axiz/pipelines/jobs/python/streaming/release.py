@@ -49,6 +49,27 @@ def validate(conf):
     )
 
 
+def verified_savepoint(db, key, generation, model, path):
+    """El estado debe proceder de la misma generación y versión que se recupera."""
+    prefix = f"s3://artifacts/savepoints/flink/{key}/{generation}/"
+    if (
+        not path
+        or not re.fullmatch(re.escape(prefix) + r"savepoint-[a-zA-Z0-9_-]+/?", path)
+        or not db.execute(
+            """SELECT 1 FROM control.flink_operation s
+          JOIN control.flink_approval a ON a.approval_id=s.approval_id AND a.job_key=s.job_key
+           AND a.action=s.action AND a.expected_generation=%s AND a.valid_until>s.created_at
+          JOIN control.flink_operation origin ON origin.job_key=s.job_key AND origin.generation=a.expected_generation
+           AND origin.finished_at<=s.created_at AND origin.evidence->>'state'='RUNNING'
+           AND origin.evidence->>'model_release'=%s
+          WHERE s.job_key=%s AND s.savepoint_path=%s AND s.finished_at IS NOT NULL
+           AND s.request_id IS NOT NULL AND s.action IN ('RESTART','STOP_WITH_SAVEPOINT','ROLLBACK','UPDATE_RELEASE')""",
+            (generation, model, key, path),
+        ).fetchone()
+    ):
+        raise ValueError("Savepoint sin procedencia autorizada para esta generación y modelo")
+
+
 def acquire(db, order, run):
     order = validate(order)
     key = order["job_key"]
@@ -86,8 +107,10 @@ def acquire(db, order, run):
             raise ValueError("La nueva versión de fraude no está activa")
         if action != "START" and status != "RUNNING":
             raise ValueError("El trabajo no está activo")
-        if action == "ROLLBACK" and not savepoint:
-            raise ValueError("No hay savepoint aprobado")
+        if action == "ROLLBACK":
+            verified_savepoint(db, key, old - 1, order["model_release"], savepoint)
+        if action == "START" and old and status == "STOPPED":
+            verified_savepoint(db, key, old, order["model_release"], savepoint)
         new = old if action == "STOP_WITH_SAVEPOINT" else old + 1
         token = fence + int(owner != run)
         db.execute(
@@ -317,6 +340,7 @@ def persist(db, op):
             state=state,
             checkpoint=op["verified_checkpoint"],
             model_release=op["model_release"],
+            restore_path=op.get("savepoint") if op["job_id"] else None,
         )
         db.execute(
             """UPDATE control.flink_job SET generation=%s,job_id=%s,state=%s,checkpoint_path=%s,model_release=%s,

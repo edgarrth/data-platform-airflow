@@ -4,21 +4,8 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 from uuid import UUID
 
-from psycopg.types.json import Jsonb
-
 from ..processing.delivery import obligations, pending, reader
-
-
-def record(db, process, run, result):
-    db.execute(
-        """INSERT INTO control.operation_report(process,run_id,results) VALUES(%s,%s,%s)
-        ON CONFLICT(process,run_id) DO NOTHING""",
-        (process, run, Jsonb(result)),
-    )
-    return db.execute(
-        "SELECT results FROM control.operation_report WHERE process=%s AND run_id=%s",
-        (process, run),
-    ).fetchone()[0]
+from .reports import record
 
 
 def plan(db, conf):
@@ -109,6 +96,10 @@ def inventory(db):
 
 
 def maintain(db, run, conf):
+    from .staging import SCOPE, retention
+
+    if conf.get("scope") == SCOPE:
+        return retention(db, run, conf)
     if set(conf) - {"approval_id", "dry_run"} or type(conf.get("dry_run", True)) is not bool:
         raise ValueError("Solicitud de retención inválida")
     with db.transaction():

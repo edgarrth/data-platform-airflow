@@ -17,6 +17,7 @@ FOLDERS = (
     "pipelines",
     "platform",
     "scripts",
+    "semantic",
     "simulators",
     "tests",
     ".validation/implementacion-v2.13",
@@ -68,6 +69,19 @@ def sha(content):
     return hashlib.sha256(content).hexdigest()
 
 
+def review_archive(path, secrets):
+    with ZipFile(path) as archive:
+        found = any(
+            s in data
+            for name in archive.namelist()
+            for data in [archive.read(name)]
+            for s in secrets
+        )
+    if found:
+        raise ValueError("Credencial local encontrada en el candidato")
+    return dict(checked=len(secrets), found=found, candidate=sha(path.read_bytes()))
+
+
 def build(path):
     content = dict(collect())
     metadata = {
@@ -100,10 +114,18 @@ def main():
     dest = ROOT / "artifacts/release"
     dest.mkdir(parents=True, exist_ok=True)
     path = dest / "edep-airflow-poc-0.1.0-candidate.zip"
-    digest = build(path)
-    with TemporaryDirectory() as tmp:
-        if build(Path(tmp) / path.name) != digest:
+    source = ROOT / ".secrets/platform/source/metrics"
+    secrets = [source.read_bytes().strip()] if source.is_file() else []
+    if any(len(s) < 32 for s in secrets):
+        raise ValueError("Credencial de Grafana inválida")
+    with TemporaryDirectory(dir=dest) as tmp:
+        staged = Path(tmp) / path.name
+        digest = build(staged)
+        audit = review_archive(staged, secrets)
+        if build(staged) != digest:
             raise ValueError("Paquete no reproducible")
+        staged.replace(path)
+    path.with_suffix(".zip.audit.json").write_text(json.dumps(audit))
     path.with_suffix(".zip.sha256").write_text(f"{digest}  {path.name}\n")
     print(path.relative_to(ROOT), digest)
 

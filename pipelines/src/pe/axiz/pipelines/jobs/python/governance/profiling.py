@@ -23,7 +23,7 @@ PROFILES = {
 
 
 def source(token, snap, name=TABLE):
-    if name not in PROFILES:
+    if name not in PROFILES and name != "silver.terminals":
         raise ValueError("Tabla no habilitada para perfilado")
     suffix = name.split(".")[1]
     response = requests.get(
@@ -113,7 +113,7 @@ def aggregate(conn, relation, stamp, snap, rows, width, name=TABLE):
     )
 
 
-def compute(snap, width, name=TABLE):
+def read_snapshot(snap, name, reader):
     import duckdb
 
     from ...spark.readers import token
@@ -142,12 +142,20 @@ def compute(snap, width, name=TABLE):
         conn.execute(
             f"ATTACH 'edep' AS lake (TYPE iceberg, ENDPOINT '{POLARIS}',SECRET polaris,ACCESS_DELEGATION_MODE 'none')"
         )
-        result = aggregate(
-            conn, f"lake.{name} AT (VERSION => {snap})", stamp, snap, rows, width, name
-        )
+        result = reader(conn, f"lake.{name} AT (VERSION => {snap})", stamp, rows)
     if source(bearer, snap, name) != (stamp, rows):
         raise ValueError("El snapshot cambió durante el perfilado")
     return result
+
+
+def compute(snap, width, name=TABLE):
+    return read_snapshot(
+        snap,
+        name,
+        lambda conn, relation, stamp, rows: aggregate(
+            conn, relation, stamp, snap, rows, width, name
+        ),
+    )
 
 
 def existing(client, table, expected, fqn=FQN):

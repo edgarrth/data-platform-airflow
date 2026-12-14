@@ -180,6 +180,14 @@ def test_restart_from_savepoint(db, monkeypatch):
     restored = run(approve(db, "START", 1))
     assert restored["generation"] == 2 and restored["job_id"] != first["job_id"]
     assert submissions == [None, saved[0]]
+    with pytest.raises(ValueError, match="procedencia"):
+        release.verified_savepoint(db, KEY, 1, "PENDING_MODEL", saved[0] + "x")
+    with pytest.raises(ValueError, match="procedencia"):
+        release.verified_savepoint(db, KEY, 1, str(uuid4()), saved[0])
+    reverted = run(approve(db, "ROLLBACK", 2))
+    assert reverted["generation"] == 3
+    assert reverted["restore_path"] == saved[0] == submissions[-1]
+    assert len(saved) == 2 and saved[0] != saved[1]
     assert len(live) == 1
     with pytest.raises(ValueError, match="obsoleta"):
         release.acquire(db, approve(db, STOP, 1), "stale")

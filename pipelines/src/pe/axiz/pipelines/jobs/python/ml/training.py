@@ -119,12 +119,36 @@ def classification(y, p, t):
     )
 
 
-def evaluate(rows, p, threshold, coverage, baseline):
+def calibration_curve(labels, scores):
+    """Intervalos [i/10, (i+1)/10), incluido el extremo 1 en el décimo."""
+    bin_id = np.searchsorted(np.arange(1, 10) / 10, scores, side="right")
+    result = []
+    for i in range(10):
+        mask = bin_id == i
+        n = int(mask.sum())
+        result.append(
+            dict(
+                lower=i / 10,
+                upper=(i + 1) / 10,
+                count=n,
+                mean_score=float(scores[mask].mean()) if n else None,
+                observed_rate=float(labels[mask].mean()) if n else None,
+            )
+        )
+    return result
+
+
+def evaluate(rows, p, threshold, coverage, baseline, *, schema=2):
+    if schema not in (1, 2):
+        raise ValueError("Versión de evaluación desconocida")
+    if not rows.label.isin([0, 1]).all():
+        raise ValueError("Etiqueta no binaria")
     y = rows.label.to_numpy(dtype=int)
+    p = np.asarray(p, dtype=float)
+    if p.shape != y.shape or not np.isfinite(p).all() or not np.all((p >= 0) & (p <= 1)):
+        raise ValueError("Predicciones inválidas")
     if not support(y, coverage):
         return dict(state="INSUFFICIENT_DATA", count=len(y), coverage=coverage)
-    if len(p) != len(y) or not np.isfinite(p).all() or not np.all((p >= 0) & (p <= 1)):
-        raise ValueError("Predicciones inválidas")
     auc = float(roc_auc_score(y, p))
     fpr, tpr, _ = roc_curve(y, p)
     groups = {}
@@ -143,6 +167,14 @@ def evaluate(rows, p, threshold, coverage, baseline):
         gini=2 * auc - 1,
         ks=float(max(tpr - fpr)),
         ap=float(average_precision_score(y, p)),
+        **(
+            {
+                "calibration": calibration_curve(y, p),
+                "decision_rate": float(np.mean(p >= threshold)),
+            }
+            if schema == 2
+            else {}
+        ),
         brier=float(brier_score_loss(y, p)),
         baseline_brier=float(brier_score_loss(y, np.full(len(y), baseline))),
         log_loss=float(log_loss(y, np.clip(p, 1e-10, 1 - 1e-10))),
@@ -160,6 +192,42 @@ def distribution(values, edges=None):
     return dict(edges=edges, counts=counts.tolist())
 
 
+def select_forest(x, y, cx, cy):
+    """Selección acotada en calibración. M05 conserva el holdout independiente."""
+    trials = []
+    winner = None
+    for trees, depth, leaf in ((32, 6, 12), (96, 5, 25), (128, 8, 25)):
+        model = RandomForestClassifier(
+            n_estimators=trees,
+            max_depth=depth,
+            min_samples_leaf=leaf,
+            n_jobs=1,
+            random_state=42,
+            class_weight="balanced",
+        )
+        model.fit(x, y)
+        raw = model.predict_proba(cx)[:, 1]
+        calibrator = IsotonicRegression(out_of_bounds="clip").fit(raw, cy)
+        scores = calibrator.predict(raw)
+        for t in POLICY["candidate_thresholds"]:
+            metrics = classification(cy, scores, t)
+            feasible = metrics["fpr"] <= POLICY["max_fpr"]
+            recall = metrics["recall"]
+            rank = (
+                feasible,
+                recall >= POLICY["fraud_recall"],
+                recall if feasible else -metrics["fpr"],
+                metrics["f1"],
+                -trees,
+                t,
+            )
+            trials.append(dict(trees=trees, depth=depth, leaf=leaf, threshold=t, **metrics))
+            if winner is None or rank > winner[0]:
+                winner = rank, model, calibrator, t, len(trials) - 1
+    _, model, calibrator, threshold, index = winner
+    return model, calibrator, threshold, dict(trials=trials, selected=index)
+
+
 def fit(data, family):
     train, coverage = split(data, "training", CONTRACT["calibration_days"][0])
     cal, cal_coverage = split(data, "calibration", CONTRACT["test_days"][0])
@@ -167,29 +235,28 @@ def fit(data, family):
         raise ValueError("INSUFFICIENT_DATA")
     model = {
         "credit": LogisticRegression(max_iter=500, random_state=42),
-        "fraud": RandomForestClassifier(
-            n_estimators=32,
-            max_depth=6,
-            min_samples_leaf=12,
-            n_jobs=1,
-            random_state=42,
-            class_weight="balanced",
-        ),
+        "fraud": None,
         "merchant": GradientBoostingClassifier(n_estimators=32, max_depth=3, random_state=42),
     }[family]
     x = train[FEATURES].values
-    model.fit(x, train.label.to_numpy(dtype=int))
+    y = train.label.to_numpy(dtype=int)
     cx = cal[FEATURES].values
     cy = cal.label.to_numpy(dtype=int)
+    selection = {}
+    if family == "fraud":
+        model, calibrator, threshold, selection = select_forest(x, y, cx, cy)
+    else:
+        model.fit(x, y)
+        calibrator = IsotonicRegression(out_of_bounds="clip").fit(model.predict_proba(cx)[:, 1], cy)
+
+        def utility(t):
+            values = classification(cy, scores, t)
+            return (values["fpr"] <= POLICY["max_fpr"], values["f1"] or 0, t)
+
     raw = model.predict_proba(cx)[:, 1]
-    calibrator = IsotonicRegression(out_of_bounds="clip").fit(raw, cy)
     scores = calibrator.predict(raw)
-
-    def utility(t):
-        values = classification(cy, scores, t)
-        return (values["fpr"] <= POLICY["max_fpr"], values["f1"] or 0, t)
-
-    threshold = max(POLICY["candidate_thresholds"], key=utility)
+    if family != "fraud":
+        threshold = max(POLICY["candidate_thresholds"], key=utility)
     blob = pack(model, calibrator, FEATURES, threshold)
     portable = restore(blob, hashlib.sha256(blob).hexdigest())
     a, b = score(portable, cx)
@@ -197,10 +264,13 @@ def fit(data, family):
     np.testing.assert_allclose(b, scores, rtol=0, atol=1e-9)
     return blob, dict(
         family=family,
+        evaluation_schema=2,
         policy=POLICY,
         environment=ENV,
         contract=CONTRACT,
         threshold=threshold,
+        selection=selection,
+        score_distribution=distribution(calibrator.predict(model.predict_proba(x)[:, 1])),
         training_rows=len(train),
         calibration_rows=len(cal),
         baseline=float(train.label.mean()),
@@ -276,7 +346,14 @@ def validate(db, key):
     start = perf_counter()
     _, pred = score(model, rows[FEATURES].values)
     latency = (perf_counter() - start) * 1000 / max(len(rows), 1)
-    metrics = evaluate(rows, pred, model["threshold"], coverage, manifest["baseline"])
+    metrics = evaluate(
+        rows,
+        pred,
+        model["threshold"],
+        coverage,
+        manifest["baseline"],
+        schema=manifest.get("evaluation_schema", 1),
+    )
     metrics.update(
         latency_ms_per_row=latency,
         window_start=str(rows.t0.min()),

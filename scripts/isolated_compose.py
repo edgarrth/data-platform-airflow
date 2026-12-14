@@ -14,12 +14,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from scripts import mongo_checks, reporting_checks
+from scripts import mongo_checks, reporting_checks, risk_trial
 from scripts.evidence import ROOT
 from scripts.financial_trial import run as financial_run
 from scripts.host_network import APPS, HOST, JOBS, listeners, recover
 from scripts.host_process import SIGNALS, defer_signals
 from scripts.status import COMPOSE
+from scripts.task_diagnostics import failures
 from scripts.verify_candidate import unpack
 
 
@@ -129,9 +130,9 @@ def run(work, project, evidence, mode="compose", *, ingestion=False, financial=F
         raise RuntimeError("Hay aplicaciones de desarrollo activas o puertos en uso")
     host = mode == "host"
 
-    def invoke(cmd, timeout=120):
+    def invoke(cmd, timeout=120, *, stdin=None):
         return subprocess.check_output(
-            cmd, env=env, cwd=work, text=True, timeout=timeout, stderr=subprocess.PIPE
+            cmd, env=env, cwd=work, text=True, timeout=timeout, stderr=subprocess.PIPE, input=stdin
         )
 
     env = {
@@ -272,11 +273,49 @@ def run(work, project, evidence, mode="compose", *, ingestion=False, financial=F
                 print(invoke([python, "-m", "scripts." + script, *args], 240).strip(), flush=True)
             if financial:
                 financial_run(mode, project, platform, invoke, evidence, dc)
+                if json.loads((evidence / "financial.json").read_text())["status"] == "PASS":
+                    risk_trial.run(platform, invoke, evidence, dc, mode, project)
+                try:
+                    formats = json.loads(
+                        invoke(
+                            [
+                                platform,
+                                "-m",
+                                "scripts.financial_trial",
+                                "--mode",
+                                mode,
+                                "--project",
+                                project,
+                                "--formats",
+                            ],
+                            7600,
+                        )
+                    )
+                except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                    formats = {"error": type(exc).__name__}
+                (evidence / "formats.json").write_text(json.dumps(formats, indent=2) + "\n")
+                print(invoke([platform, "-m", "scripts.pool_usage"], 360).strip(), flush=True)
                 if host and supervisor.poll() is not None:
                     raise RuntimeError("El supervisor host terminó durante el recorrido financiero")
+            if financial:
+                baseline.update(reporting_checks.final_logs(work, dc, invoke, host))
+                (evidence / "reporting.json").write_text(json.dumps(baseline, indent=2) + "\n")
             shutil.copytree(work / "artifacts/evidence", evidence / "checks")
             shutil.copy2(ready, evidence / "ready.json")
         except BaseException as exc:
+            try:
+                if host:
+                    failed = failures(work / "artifacts/host/airflow/logs")
+                else:
+                    script = (work / "scripts/task_diagnostics.py").read_text()
+                    failed = json.loads(
+                        invoke(
+                            [*dc, "exec", "-T", "airflow-worker", "python", "-B", "-c", script], 30
+                        )
+                    )
+                (evidence / "task-errors.json").write_text(json.dumps(failed, indent=2) + "\n")
+            except (OSError, ValueError, subprocess.SubprocessError) as diagnostic:
+                print("Diagnóstico de tareas sin recuperar", type(diagnostic).__name__, flush=True)
             if ready.is_file():
                 shutil.copy2(ready, evidence / "partial-ready.json")
             if (work / "artifacts/evidence").exists():
@@ -315,7 +354,14 @@ def run(work, project, evidence, mode="compose", *, ingestion=False, financial=F
                     x in line.lower()
                     for x in ("password", "secret", "token", "credential", "authorization", "jaas")
                 ):
-                    print(line[:180], flush=True)
+                    print(
+                        "Diagnóstico de servicio",
+                        re.findall(
+                            r"(?:[A-Za-z]+Error|[A-Za-z]+Exception|unhealthy|failed to start|Permission denied)\b",
+                            line,
+                        )[:2],
+                        flush=True,
+                    )
             raise
         finally:
             with defer_signals():

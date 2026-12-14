@@ -112,6 +112,8 @@ def test_gate_requires_complete_g03(monkeypatch):
     rows.append(("G03", 161))
     assert not gate.verified(db, ctx)
     rows.append(("G03", 163))
+    assert not gate.verified(db, ctx)
+    rows.append(("G03", 179))
     assert gate.verified(db, ctx)
     db.execute.return_value.fetchone.return_value = (0,)
     assert not gate.verified(db, ctx)
@@ -136,6 +138,8 @@ def test_cold_install_resolves_profile_dependencies_before_policy(monkeypatch):
     admin.entity.return_value = dict(roles=[dict(name="EdepMetadataWriter")])
     monkeypatch.setattr(catalog, "ensure_organization", lambda _: existing.add("organization"))
     monkeypatch.setattr(catalog, "ensure_vocabulary", lambda _: existing.add("vocabulary"))
+    monkeypatch.setattr(catalog, "assign_namespaces", Mock())
+    monkeypatch.setattr(catalog.insights, "configure", Mock())
     catalog.provision(admin, "fixture")
     assert seen == ["EdepCatalogWrites"]
 

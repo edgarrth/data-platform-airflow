@@ -5,6 +5,7 @@ CREATE ROLE ingest;
 \i /ddl/V0024__ml.sql
 \i /ddl/V0025__ml_prediction.sql
 \i /ddl/V0026__activation_fence.sql
+\i /ddl/V0035__approval_actor.sql
 GRANT USAGE ON SCHEMA ml_control TO ingest, ml_validator;
 GRANT SELECT ON ALL TABLES IN SCHEMA ml_control TO ingest;
 GRANT INSERT ON ml_control.activation TO ingest;
@@ -49,5 +50,20 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN NULL;
  END;
  IF (SELECT count(*) FROM ml_control.activation)<>1 THEN RAISE EXCEPTION 'Incorrect activation count'; END IF;
+END $$;
+RESET SESSION AUTHORIZATION;
+DO $$
+BEGIN
+ BEGIN
+   UPDATE ml_control.approval SET actor=session_user;
+   RAISE EXCEPTION 'Historical actor changed';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ BEGIN
+   INSERT INTO ml_control.approval(approval_id,validation_id,reason,expected_generation,actor)
+     VALUES(md5('spoof')::uuid,md5('validation')::uuid,'forged approval',0,'ml_validator');
+   RAISE EXCEPTION 'Actor substitution permitted';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
 END $$;
 SELECT 'PASS' AS activation_guard;

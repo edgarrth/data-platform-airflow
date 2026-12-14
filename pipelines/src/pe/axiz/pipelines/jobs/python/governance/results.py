@@ -1,5 +1,6 @@
 """G03 y G04. Reconciliación de resultados preexistentes y contratos de tablas."""
 
+from . import column_checks
 from .bindings import verify_contract, verify_table
 from .inventory import BASE, cuts
 from .lineage import EDGES, reconcile
@@ -110,7 +111,7 @@ def quality(db, client):
         raise ValueError("G03 requiere resultados de calidad")
     for name in PROFILES:
         profile(db, client, name, write=True)
-    return count + len(PROFILES)
+    return count + len(PROFILES) + column_checks.evaluate(db, client, write=True)
 
 
 def contracts(db, client, *, write=True):
@@ -160,5 +161,6 @@ def contracts(db, client, *, write=True):
     for name in PROFILES:
         profile(db, client, name, write=False)
     verify_controls(db, client)
+    column_checks.evaluate(db, client, write=False)
     attest(db, names, assets, ids, write=write)
     return len(assets)

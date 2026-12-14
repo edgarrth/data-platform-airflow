@@ -4,8 +4,6 @@ import hashlib
 import json
 from uuid import uuid4
 
-from psycopg.types.json import Jsonb
-
 BRONZE = {
     "references": ("master_data", "customer_fx"),
     "authorizations": ("authorizations",),
@@ -34,6 +32,8 @@ def digest(obj):
 
 
 def freeze(conn, dataset):
+    from psycopg.types.json import Jsonb
+
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         publications = {}

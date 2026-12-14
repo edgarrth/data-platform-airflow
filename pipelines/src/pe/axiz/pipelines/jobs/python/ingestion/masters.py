@@ -4,6 +4,7 @@ import hashlib
 import json
 from contextlib import closing
 from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -108,6 +109,8 @@ def encode(value):
     def native(item):
         if isinstance(item, datetime):
             return item.astimezone(UTC).isoformat()
+        if isinstance(item, Decimal) and item.is_finite():
+            return format(item, "f")
         raise TypeError("Tipo de maestro no admitido")
 
     return json.dumps(
