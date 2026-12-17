@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from zipfile import ZipFile
 
+from scripts.acceptance import MATRIX
 from scripts.candidate import collect, sha
 from scripts.evidence import ROOT, record
 from scripts.qualification import checksum
@@ -24,7 +25,12 @@ def unpack(path, folder):
         if bundle.namelist() != [*expected, "MANIFEST.json"]:
             raise ValueError("Contenido ajeno al árbol fuente")
         metadata = json.loads(bundle.read("MANIFEST.json"))
-        if metadata["status"] != "CANDIDATE" or metadata["sha256"] != expected:
+        if (
+            metadata["status"] != "CANDIDATE"
+            or metadata["sha256"] != expected
+            or metadata.get("acceptance_matrix_sha256")
+            != expected[MATRIX.relative_to(ROOT).as_posix()]
+        ):
             raise ValueError("Manifiesto divergente")
         bundle.extractall(folder)
     for name, value in expected.items():
@@ -33,7 +39,7 @@ def unpack(path, folder):
     return digest
 
 
-def verify(folder):
+def verify(folder, *, host_preflight=True):
     env = {
         k: v
         for k, v in os.environ.items()
@@ -96,7 +102,8 @@ def verify(folder):
             cache.append(item)
     run("make", "build-base", "preflight", "MODE=compose")
     sums = Path("artifacts/wheels/SHA256SUMS")
-    run("make", "preflight", "MODE=host")
+    if host_preflight:
+        run("make", "preflight", "MODE=host")
     for wheel in (folder / sums.parent).glob("*.whl"):
         with ZipFile(wheel) as archive:
             if any(name.endswith(".pyc") for name in archive.namelist()):

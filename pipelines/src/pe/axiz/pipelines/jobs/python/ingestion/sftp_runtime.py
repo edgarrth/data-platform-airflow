@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pe.axiz.data_engineering.airflow.sftp_probe import check_host_policy
@@ -30,12 +31,13 @@ def remote():
         yield sftp
 
 
-def scan(owner):
+def scan(owner, observed):
     settings = route()
     with db() as conn, remote() as sftp:
         count = 0
         for dataset in ("settlements", "fees", "adjustments"):
             state.discover(conn, sftp, route(dataset))
+            observed(dataset, datetime.now(UTC).isoformat())
             count += state.pending_signals(conn, dataset=dataset)
         return count, state.rehash_due(conn, settings, owner)
 

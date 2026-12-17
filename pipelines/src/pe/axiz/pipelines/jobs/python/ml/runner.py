@@ -25,6 +25,10 @@ def run(db, code, params):
         return [validate(db, key) for key in params["candidates"]]
     if code == "M06":
         return activate(db, params["approval_id"])
+    if code == "M07_RESOLVE":
+        from .prediction_resolution import recalculate
+
+        return recalculate(db, params["approval_id"])
     if code in ("M07", "M08", "M09"):
         return monitor(db, code, params["cutoff"])
     raise ValueError("Proceso ML no permitido")

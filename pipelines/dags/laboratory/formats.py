@@ -90,6 +90,8 @@ def register(process, name):
                     OPENBLAS_NUM_THREADS="1",
                     OMP_NUM_THREADS="1",
                 )
+                if source := os.environ.get("EDEP_DRIVER_PATH"):
+                    env["PYTHONPATH"] = os.pathsep.join((source, env["PYTHONPATH"]))
                 subprocess.run(
                     [
                         sys.executable,

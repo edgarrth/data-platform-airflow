@@ -1,6 +1,5 @@
 """Sondas funcionales finitas del arranque. Publica evidencia sólo al concluir."""
 
-import base64
 import json
 import os
 import socket
@@ -11,7 +10,7 @@ from pathlib import Path
 import requests
 from confluent_kafka import Consumer, TopicPartition
 
-from infrastructure.init import connectors, grafana, start_jobs
+from infrastructure.init import connectors, grafana, prometheus, start_jobs
 from infrastructure.init.runtime import DB, kafka, mongo, pg, secret
 from scripts.lakehouse import catalog
 
@@ -112,22 +111,22 @@ def probe():
         elif json.loads(path.read_text()) != clients[name]:
             raise RuntimeError("Identidad de lectura incompatible")
     dashboards = grafana.setup()
-    auth = requests.post(
-        "http://openmetadata-server:8585/api/v1/users/login",
-        json={
-            "email": "edep@openmetadata.org",
-            "password": base64.b64encode(secret("om_admin").encode()).decode(),
-        },
-        timeout=15,
-    )
-    auth.raise_for_status()
     from contextlib import closing
 
+    from pe.axiz.pipelines.jobs.python.governance.access import (
+        READER,
+        check_reader,
+        provision_reader,
+    )
     from pe.axiz.pipelines.jobs.python.governance.catalog import Catalog, provision
 
-    with closing(Catalog("edep", secret("om_admin").encode())) as admin:
+    with closing(Catalog("edep", secret("om_admin").encode(), login_attempts=4)) as admin:
         provision(admin, secret("om_publish"))
-    with closing(Catalog()) as publisher:
+        provision_reader(admin, secret("om_catalog_reader"))
+    with closing(Catalog(READER, secret("om_catalog_reader").encode(), login_attempts=4)) as reader:
+        namespace = reader.entity("databaseSchemas", "edep_lake.edep.gold")
+        check_reader(reader, namespace, resource="databaseSchema")
+    with closing(Catalog(login_attempts=4)) as publisher:
         publisher.entity("databaseSchemas", "edep_lake.edep.gold")
     workers = get("http://spark-master:8080/json/")["workers"]
     if len([w for w in workers if w["state"] == "ALIVE"]) != 2:
@@ -142,9 +141,7 @@ def probe():
             raise RuntimeError("Airflow degradado en " + key)
     live_jobs = start_jobs.bootstrap()
     flink = get("http://flink-jobmanager:8081/overview")
-    prom = get("http://prometheus:9090/api/v1/query", params={"query": "up"})["data"]["result"]
-    if len(prom) < 5 or any(row["value"][1] != "1" for row in prom):
-        raise RuntimeError("Objetivos de Prometheus sin scrape válido")
+    targets = prometheus.wait(get)
     get("http://mailpit:8025/api/v1/info")
     return {
         "status": "PASS",
@@ -156,6 +153,7 @@ def probe():
         "spark_workers": len(workers),
         "flink": flink,
         "flink_jobs": live_jobs,
+        "prometheus_targets": targets,
         "routes": ROUTES,
     }
 
@@ -170,7 +168,7 @@ def main():
     for name, port in ROUTES.items():
         print(f"{name:20} http://127.0.0.1:{port}")
     print("Internos: PostgreSQL, MongoDB, Kafka, Connect, Polaris y RustFS")
-    print("Datos: s3://bronze/ → s3://silver/ → s3://lakehouse/")
+    print("Originales en s3://bronze/. Tablas Iceberg en s3://lakehouse/.")
 
 
 if __name__ == "__main__":

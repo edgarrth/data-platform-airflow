@@ -1,6 +1,8 @@
 **
 !artifacts/wheels/axiz_*-0.1.0-py3-none-any.whl
 !pipelines/dags/**/*.py
+!pipelines/config/alert_policies.yaml
+!pipelines/config/processing_registry.yaml
 !infrastructure/config/airflow/**
 !infrastructure/config/sftp/ingestion.yaml
 !infrastructure/init/airflow*.sh

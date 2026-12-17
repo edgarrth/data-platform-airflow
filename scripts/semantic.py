@@ -41,7 +41,7 @@ def query(argv):
             args.start,
             args.end,
             args.release,
-            tuple(args.dimension or engine.GRAINS.get(args.metric, ("currency",))),
+            tuple(args.dimension or engine.default_grain(args.metric)),
             args.currency,
             args.limit,
         )

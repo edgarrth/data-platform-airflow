@@ -7,9 +7,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from scripts.acceptance import MATRIX
 from scripts.evidence import ROOT
 
 FOLDERS = (
+    ".github",
     "environments",
     "infrastructure",
     "locks",
@@ -20,7 +22,6 @@ FOLDERS = (
     "semantic",
     "simulators",
     "tests",
-    ".validation/implementacion-v2.13",
 )
 FILES = (
     "Makefile",
@@ -30,7 +31,6 @@ FILES = (
     ".gitignore",
     ".env.example",
 )
-DESIGN = ".validation/definitions/diseno-tecnicov2.13.md"
 GENERATED = {"infrastructure/requests/airflow/settlements-ingestion.json"}
 SKIP = {"__pycache__", "build", "dist", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
 MAIL = re.compile(rb"[a-zA-Z0-9._%+-]+@(?:gmail|hotmail|outlook)\.com", re.I)
@@ -40,7 +40,7 @@ PRIVATE = re.compile(
 
 
 def collect():
-    paths = [ROOT / f for f in (*FILES, DESIGN)]
+    paths = [ROOT / f for f in FILES]
     for folder in FOLDERS:
         paths.extend(f for f in (ROOT / folder).rglob("*") if f.is_file())
     for p in sorted(paths):
@@ -58,8 +58,6 @@ def collect():
         ):
             raise ValueError(f"Ruta prohibida en el paquete {local}")
         data = p.read_bytes()
-        if local.as_posix() == DESIGN:
-            data = MAIL.sub(b"operaciones@lab.invalid", data)
         if PRIVATE.search(data) or MAIL.search(data):
             raise ValueError(f"Revisar contenido privado de {local}")
         yield local.as_posix(), data
@@ -84,12 +82,12 @@ def review_archive(path, secrets):
 
 def build(path):
     content = dict(collect())
+    hashes = {name: sha(data) for name, data in content.items()}
     metadata = {
         "status": "CANDIDATE",
         "design": "2.13",
-        "original_design_sha256": sha((ROOT / DESIGN).read_bytes()),
-        "notice": "El documento de diseño distribuido sustituye el correo personal por una dirección de laboratorio. G6 pendiente.",
-        "sha256": {name: sha(data) for name, data in content.items()},
+        "acceptance_matrix_sha256": hashes[MATRIX.relative_to(ROOT).as_posix()],
+        "sha256": hashes,
     }
     content["MANIFEST.json"] = json.dumps(
         metadata, sort_keys=True, indent=2, ensure_ascii=False

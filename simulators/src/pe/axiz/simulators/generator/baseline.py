@@ -33,7 +33,7 @@ class Baseline:
         if (
             self.scale not in SCALES
             or not 1 <= self.days <= 366
-            or self.scenario not in ("baseline", "risk_stress_v1")
+            or self.scenario not in ("baseline", "risk_stress_v1", "risk_concept_drift_v1")
         ):
             raise ValueError("Escenario o ventana no soportados")
 

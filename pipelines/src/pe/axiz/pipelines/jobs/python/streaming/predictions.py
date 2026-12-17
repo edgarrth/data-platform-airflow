@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
 from ..processing.plans import digest
 
 MODEL = "transaction_fraud_detection"
@@ -135,7 +137,39 @@ def assignment(db, generation):
     )
 
 
-def register(db, deliveries, rejected):
+OBSERVATIONS = """
+    SELECT d.receipt, decode(a.entity_key,'hex') entity_key, a.feature_snapshot_id,
+           decode(a.feature_sha256,'hex') feature_sha256, a.feature_event_time, a.feature_available_at
+    FROM jsonb_to_recordset(%s) AS a(
+        generation uuid, topic text, partition_id integer, kafka_offset bigint,
+        provenance text, entity_key text, feature_snapshot_id uuid,
+        feature_sha256 text, feature_event_time timestamptz, feature_available_at timestamptz
+    )
+    JOIN ml_control.prediction_delivery d USING(generation,topic,partition_id,kafka_offset)
+    WHERE d.candidate_id IS NOT NULL AND d.provenance=decode(a.provenance,'hex')
+      AND (d.score IS NOT NULL)=(a.feature_sha256 IS NOT NULL)
+      AND (d.score IS NULL OR greatest(a.feature_event_time,a.feature_available_at)<=d.decision_at)
+"""
+
+
+def observation(position, event, proof):
+    generation, topic, partition, offset = position
+    has_score = event["score"] is not None
+    return dict(
+        generation=str(generation),
+        topic=topic,
+        partition_id=partition,
+        kafka_offset=offset,
+        provenance=proof.hex(),
+        entity_key=digest(["transaction", event["transaction_id"]]).hex(),
+        feature_snapshot_id=event["feature_snapshot_id"],
+        feature_sha256=event["feature_hash"] if has_score else None,
+        feature_event_time=event["feature_event_time"] if has_score else None,
+        feature_available_at=event["available_at"] if has_score else None,
+    )
+
+
+def register(db, deliveries, rejected, observations=()):
     with db.transaction(), db.cursor() as cursor:
         if rejected:
             cursor.executemany(
@@ -152,6 +186,28 @@ def register(db, deliveries, rejected):
             VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
             deliveries,
         )
+        if observations:
+            bindings = Jsonb(observations)
+            cursor.execute(
+                """INSERT INTO ml_control.prediction_observation (
+                    receipt,entity_key,feature_snapshot_id,feature_sha256,feature_event_time,feature_available_at
+                ) """
+                + OBSERVATIONS
+                + " ON CONFLICT (receipt) DO NOTHING",
+                (bindings,),
+            )
+            matches = cursor.execute(
+                """SELECT count(*) FROM ("""
+                + OBSERVATIONS
+                + """) e
+                   JOIN ml_control.prediction_observation o USING(receipt)
+                   WHERE (o.entity_key,o.feature_snapshot_id,o.feature_sha256,o.feature_event_time,o.feature_available_at)
+                      IS NOT DISTINCT FROM
+                         (e.entity_key,e.feature_snapshot_id,e.feature_sha256,e.feature_event_time,e.feature_available_at)""",
+                (bindings,),
+            ).fetchone()[0]
+            if matches != len(observations):
+                raise ValueError("No coincide la observación comprometida de la predicción")
         return set(
             cursor.execute(
                 """SELECT prediction_id,revision FROM ml_control.model_prediction_index

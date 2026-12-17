@@ -5,7 +5,7 @@ from functools import reduce
 from operator import and_, or_
 
 import pendulum
-from airflow.sdk import Asset, dag, task, task_group
+from airflow.sdk import Asset, dag, get_current_context, task, task_group
 from pe.axiz.pipelines.taxonomy import tags
 
 SPECS = (
@@ -80,7 +80,8 @@ def build(code, identity, dataset, inputs):
             from pe.axiz.pipelines.jobs.python.processing.plans import freeze
 
             with db() as conn:
-                plan = freeze(conn, dataset)
+                conf = get_current_context()["dag_run"].conf or {}
+                plan = freeze(conn, dataset, conf.get("historical_request"))
             if not plan:
                 raise AirflowSkipException("Falta una entrada o la versión ya se publicó")
             return plan

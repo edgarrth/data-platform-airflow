@@ -5,9 +5,17 @@ from datetime import timedelta
 from random import Random
 
 
+def merchant_category(number):
+    return str(5000 + number % 500)
+
+
 def history(model):
     rng = Random(model.seed + 7103)
-    stress = Random(model.seed + 7104) if model.scenario == "risk_stress_v1" else None
+    stress = (
+        Random(model.seed + 7104)
+        if model.scenario in ("risk_stress_v1", "risk_concept_drift_v1")
+        else None
+    )
     # Cortes semanales durante dos años, con 13 semanas para observar los resultados.
     for week in range(105):
         day = model.start + timedelta(weeks=week - 104)
@@ -59,7 +67,14 @@ def history(model):
                 # observaciones, fechas de corte y censuras de la población original.
                 if stress is not None and family == "fraud":
                     campaign = anomaly and (activity >= 32 or ratio >= 0.75)
-                    bad = stress.random() < 1 / (1 + math.exp(-(risk + (5.0 if campaign else 0))))
+                    shifted_risk = risk + (5.0 if campaign else 0)
+                    if model.scenario == "risk_concept_drift_v1" and week * 7 >= 565:
+                        # Campaña posterior al holdout. Cambian los resultados,
+                        # con las mismas observaciones y fechas de maduración.
+                        shifted_risk = (
+                            1.1 if not anomaly and activity <= 20 and ratio <= 0.55 else -6
+                        )
+                    bad = stress.random() < 1 / (1 + math.exp(-shifted_risk))
                     event_day = day + timedelta(days=stress.randint(1, horizon)) if bad else None
                 # Los hechos de resultado no forman parte de la observación al corte.
                 yield dict(
@@ -76,6 +91,7 @@ def history(model):
                     ratio=ratio,
                     anomaly=anomaly,
                     audit_group=f"G{i % 2}",
+                    **({"merchant_category": merchant_category(i)} if family == "merchant" else {}),
                     outcome=dict(
                         status=status,
                         available_at=resolved.isoformat(),

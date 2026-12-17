@@ -1,8 +1,18 @@
 {
-  "edep-command-center": "29c7d1669b007904599bf397365691cbc85bd54cfd834c7df40173ce546d102e",
-  "edep-model-performance-risk": "5299259752badf310732bb3b548783acd38957e0e97dadcfd4071b649ec6c325",
+  "edep-command-center": [
+    "29c7d1669b007904599bf397365691cbc85bd54cfd834c7df40173ce546d102e",
+    "38170f3944eafc6a639d79c01b7e676555830ef86c7825ceaa51e3fcf72382a1",
+    "d6762578a860721e9e12b249e6bd2e344dac9be31e2a4c5b7f6500c94da1623b"
+  ],
+  "edep-data-quality": [
+    "ada322440288a37c0ac3255b2e72074bb1b956d863e43056f399d7b92ec0035e",
+    "f6a52f792efc9861a42bc561e19ed5ee8ae8c1d6690f1b50df5095274955d738"
+  ],
   "edep-execution-timeline": "42d1a8ce8a622c9ad35c96ccb40741cd46edcc69d1bfca04aa06d0dbc8387414",
   "edep-kafka-streaming": "840cc32734e927ff50f30f7275d94daece9d3e7dfcb1fdd18c83bdb1f37091a5",
-  "edep-spark-lakehouse": "5de3c9cdcbcb93fc2796fcdd950f39eadfe106a29ee9f67bc5dea2ac088b7708",
-  "edep-data-quality": "ada322440288a37c0ac3255b2e72074bb1b956d863e43056f399d7b92ec0035e"
+  "edep-model-performance-risk": [
+    "5299259752badf310732bb3b548783acd38957e0e97dadcfd4071b649ec6c325",
+    "f68591c294791fc407ef06b271aef71653cdfa5d30c6296a8e18fc128891c586"
+  ],
+  "edep-spark-lakehouse": "5de3c9cdcbcb93fc2796fcdd950f39eadfe106a29ee9f67bc5dea2ac088b7708"
 }

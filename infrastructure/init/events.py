@@ -11,27 +11,16 @@ from confluent_kafka.admin import (
     NewTopic,
     ResourceType,
 )
+from pe.axiz.pipelines.jobs.python.streaming.signals import STREAM_PARTITIONS
 from pymongo.errors import OperationFailure
 
 DB = "source_disputes"
 COLLECTIONS = ("disputes", "investigations")
 TOPICS = {
-    **{
-        f"cdc.pg.source.payments.{table}": 3
-        for table in ("customers", "merchants", "authorizations")
-    },
-    **{f"cdc.mongo.{DB}.{name}": 3 for name in COLLECTIONS},
-    "payments.events.v1": 3,
-    "payments.replay.v1": 3,
-    "authorizations.events.v1": 3,
+    **STREAM_PARTITIONS,
     "data.pipeline.events.v1": 3,
     "data.lineage.events.v1": 3,
     "data.dlq.v1": 3,
-    "risk.predictions.v1": 3,
-    "risk.alerts.v1": 3,
-    "risk.kpis.provisional.v1": 1,
-    "risk.correlations.v1": 3,
-    "risk.velocity.v1": 3,
     "stream.benchmark.input.v1": 1,
     "stream.benchmark.output.v1": 1,
     "edep.seed.receipts": 1,

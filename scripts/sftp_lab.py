@@ -33,15 +33,18 @@ def connected(private: Path, role: str, host_key):
 
 
 @contextmanager
-def server(private: Path, network=None):
+def server(private: Path, network=None, *, exporter=False):
     project = "edep-sftp-" + uuid4().hex
-    for role in ("collector", "depositor"):
+    roles = ("collector", "depositor", "exporter") if exporter else ("collector", "depositor")
+    for role in roles:
         subprocess.run(
             ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(private / role)], check=True
         )
 
     def compose(*args):
         overlays = ["-f", str(ROOT / "tests/integration/rest/network.yaml")] if network else []
+        if exporter:
+            overlays.extend(["-f", str(ROOT / "tests/integration/rest/sftp-exporter.yaml")])
         return subprocess.run(
             [
                 "docker",

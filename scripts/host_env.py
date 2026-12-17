@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -53,10 +54,20 @@ def verify_conda(prefix):
     return len(actual)
 
 
-def java_version():
+def java_home():
     home = os.environ.get("JAVA_HOME")
-    executable = Path(home) / "bin/java" if home else "java"
-    output = subprocess.check_output([executable, "-version"], stderr=subprocess.STDOUT, text=True)
+    if home:
+        return Path(home).resolve(strict=True)
+    executable = shutil.which("java")
+    if not executable:
+        raise ValueError("Definir JAVA_HOME con el JDK 17 de Spark")
+    return Path(executable).resolve(strict=True).parent.parent
+
+
+def java_version():
+    output = subprocess.check_output(
+        [java_home() / "bin/java", "-version"], stderr=subprocess.STDOUT, text=True, timeout=15
+    )
     if not re.search(r'version "17\.', output):
         raise ValueError("Definir JAVA_HOME con el JDK 17 de Spark")
     return output.splitlines()[0]

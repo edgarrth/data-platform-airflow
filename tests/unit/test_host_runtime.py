@@ -3,7 +3,9 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.host_env import java_version
 from scripts.host_network import JOBS, restrict, rules
+from scripts.host_runtime import AIRFLOW_POLICY, verify_airflow_policy
 from scripts.isolated_compose import infra_ready
 from scripts.model_monitoring import summarize
 
@@ -58,6 +60,27 @@ def test_wait_for_initializers_and_healthy_services():
     assert infra_ready(rows, services)
     rows[0]["ExitCode"] = 1
     assert not infra_ready(rows, services)
+
+
+def test_host_requires_installed_airflow_policy():
+    with patch("scripts.host_runtime.subprocess.check_output", return_value="") as run:
+        with pytest.raises(RuntimeError, match="make host-env"):
+            verify_airflow_policy()
+        assert run.call_args.args[0][1:3] == ["-I", "-c"]
+        run.return_value = AIRFLOW_POLICY + "\n"
+        verify_airflow_policy()
+
+
+def test_host_requires_the_configured_jdk17(tmp_path, monkeypatch):
+    monkeypatch.setenv("JAVA_HOME", str(tmp_path))
+    with patch(
+        "scripts.host_env.subprocess.check_output", return_value='openjdk version "25.0.5"'
+    ) as run:
+        with pytest.raises(ValueError, match="JDK 17"):
+            java_version()
+        assert run.call_args.args[0] == [tmp_path / "bin/java", "-version"]
+        run.return_value = 'openjdk version "17.0.16"'
+        assert java_version() == 'openjdk version "17.0.16"'
 
 
 def test_performance_is_not_drift():
@@ -251,24 +274,22 @@ def test_filter_reader_uses_one_session_and_reads_every_request(monkeypatch):
 
 
 def test_filter_reader_fails_closed():
-    import subprocess
-    import sys
+    import io
+    import os
+    from types import SimpleNamespace
 
     from scripts.host_network import monitor, read_rules
 
     with pytest.raises(ValueError), monitor("otra_tabla"):
         pytest.fail()
-    for snippet, error in (("pass", RuntimeError), ("import time;time.sleep(1)", TimeoutError)):
-        with subprocess.Popen(
-            [sys.executable, "-c", "input();" + snippet],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        ) as child:
-            try:
-                with pytest.raises(error):
-                    read_rules(child, timeout=0.25)
-            finally:
-                child.kill()
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as output, os.fdopen(writer, "wb") as response:
+        process = SimpleNamespace(stdin=io.BytesIO(), stdout=output, poll=lambda: None)
+        with pytest.raises(TimeoutError, match="Sin respuesta"):
+            read_rules(process, timeout=0.01)
+        response.close()
+        with pytest.raises(RuntimeError, match="Lectura incompleta"):
+            read_rules(process, timeout=2)
 
 
 def test_native_filter_reads_fresh_snapshot(monkeypatch):

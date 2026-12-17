@@ -151,7 +151,19 @@ def process(spark, db, s3, inputs, plan, revision):
             (ref["batch"],),
         ).fetchone()
         path = Path(raw[0])
-        if manifest["capture_id"] != ref["batch"] or seed["sftp"].get(path.name) != raw[1].hex():
+        if manifest["capture_id"] != ref["batch"] or path.name not in seed["sftp"]:
+            raise ValueError("La captura no coincide con el oráculo de la fuente")
+        previous = ref.get("previous_quality_plan")
+        variant = ref.get("variant", "baseline")
+        if previous:
+            approved = db.execute(
+                """SELECT variant FROM control.settlement_source_revision
+                   WHERE capture_id=%s AND previous_quality_plan_id=%s""",
+                (ref["batch"], previous),
+            ).fetchone()
+            if approved != (variant,):
+                raise ValueError("Revisión de origen sin aprobación")
+        elif seed["sftp"][path.name] != raw[1].hex():
             raise ValueError("La captura no coincide con el oráculo de la fuente")
         group = int(path.stem.rsplit("-", 1)[-1])
         if group in seen or group not in oracles:
@@ -166,14 +178,13 @@ def process(spark, db, s3, inputs, plan, revision):
             rules,
             oracles[group],
             links[group],
-            variant="baseline",
+            variant=variant,
+            previous=previous,
             run_id=str(plan),
             code_version="0.1.0",
             max_bytes=64 * 2**20,
             dag_id="settlements_silver",
         )
-        if status != "APPROVED":
-            raise ValueError("P11 bloqueado por calidad")
         db.execute(
             """INSERT INTO control.silver_quality_plan(silver_plan_id,batch_id,quality_plan_id)
             VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
@@ -185,6 +196,8 @@ def process(spark, db, s3, inputs, plan, revision):
             (plan, ref["batch"], evaluation),
         ).fetchone():
             raise ValueError("Plan de calidad sustituido")
+        if status != "APPROVED":
+            raise ValueError("P11 bloqueado por calidad")
         records.extend(map(asdict, rows))
     if set(oracles) != seen:
         raise ValueError("Faltan archivos del corte de pagos")

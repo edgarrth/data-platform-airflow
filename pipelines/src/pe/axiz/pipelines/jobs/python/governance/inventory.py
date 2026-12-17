@@ -6,6 +6,7 @@ from pathlib import Path
 
 import requests
 
+from . import additional_sources, bronze_assets, source_assets, stream_assets
 from .bindings import publish
 from .lineage import EDGES, reconcile
 from .vocabulary import verify_vocabulary
@@ -98,7 +99,27 @@ def sync(db, client):
         ):
             raise ValueError("Ficha incompleta en " + name)
         tables[name] = item["fullyQualifiedName"]
-    return tables
+    batch_assets = bronze_assets.sync(db, client)
+    streams = stream_assets.inventory(db, client, write=True)
+    origins = additional_sources.inventory(db, client, batch_assets, write=True)
+    return (
+        tables,
+        batch_assets,
+        streams,
+        source_assets.inventory(db, client, batch_assets) + sum(map(len, origins.values())),
+    )
+
+
+def link_physical(db, client, tables, *, write):
+    batch = bronze_assets.sync(db, client, write=False)
+    streams = stream_assets.link(db, client, write=write)
+    origins = source_assets.link(db, client, batch, streams, tables, write=write)
+    other, extra = additional_sources.link(db, client, batch, streams, tables, write=write)
+    auth = streams.get(source_assets.TOPIC)
+    if auth:
+        extra["silver.authorizations"] = [auth[1]]
+    raw = bronze_assets.link(db, client, tables, write=write, sources=batch, extra=extra)
+    return raw + len(streams) + origins + other
 
 
 def link(db, client):
@@ -109,4 +130,4 @@ def link(db, client):
             continue
         reconcile(client, sources[src], sources[dst], write=True)
         count += 1
-    return count
+    return count + link_physical(db, client, sources, write=True)

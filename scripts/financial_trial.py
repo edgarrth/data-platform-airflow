@@ -54,11 +54,23 @@ def probe(mode, project, script, *, timeout=300, stream=False):
     return json.loads(output.splitlines()[-1])
 
 
-def run(mode, project, platform, invoke, evidence, dc):
+def run(mode, project, platform, invoke, evidence, dc, *, workspace, native=False):
     stage = "ingestion"
     result = dict(project=project, mode=mode, status="FAILED", completed=[])
     try:
-        for dags in STAGES:
+        if native:
+            stage = "mesh_demo"
+            relative = invoke([platform, "-u", "-m", "scripts.mesh_demo"], 5400).splitlines()[-1]
+            root = workspace.resolve()
+            proof = (root / relative).resolve()
+            if not proof.is_relative_to(root / "artifacts/evidence/G0"):
+                raise ValueError("Evidencia de malla fuera del proyecto")
+            dashboard = json.loads(proof.read_text())
+            if dashboard["status"] != "PASS" or dashboard["project"] != project:
+                raise ValueError("La malla no acreditó el recorrido")
+            (evidence / "mesh-demo.json").write_text(json.dumps(dashboard, indent=2) + "\n")
+            result["completed"].extend(dag for stage_dags in STAGES for dag in stage_dags)
+        for dags in () if native else STAGES:
             stage = "+".join(dags)
             print(project, stage, flush=True)
             events = dags == STAGES[0]

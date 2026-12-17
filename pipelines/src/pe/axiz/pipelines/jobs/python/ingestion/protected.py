@@ -55,25 +55,27 @@ def rehash(conn, sftp, route, owner, reserved):
             route = settings(row["dataset_id"])
         digest, attributes = reread(sftp, row, route)
         if digest != row["last_verified_hash"] or attributes != history(row).attributes:
-            register(
+            revised = register(
                 conn,
                 route,
                 row["remote_path"],
                 row["expected_window"],
                 attributes,
                 revision=candidate,
+                rehash_owner=owner,
             )
-            changed += 1
+            changed += int(revised)
         else:
-            conn.execute(
+            result = conn.execute(
                 """
                 UPDATE control.sftp_observation SET last_rehashed_at=clock_timestamp(),
                     rehash_due_at=clock_timestamp()+%s,claim_owner=NULL,lease_until=NULL
                 WHERE candidate_id=%s AND claim_owner=%s AND current_generation
+                    AND lease_until>clock_timestamp() AND status IN ('RAW_COMMITTED','DUPLICATE')
             """,
                 (timedelta(seconds=route.rehash_seconds), candidate, owner),
             )
-            verified += 1
+            verified += result.rowcount
     return {"verified": verified, "changed": changed}
 
 

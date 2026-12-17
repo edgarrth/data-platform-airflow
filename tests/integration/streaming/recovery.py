@@ -238,7 +238,7 @@ def test_monotone_checkpoint(db):
 
 
 def test_prediction_index_is_cumulative(postgres):
-    from datetime import UTC, datetime
+    from datetime import UTC, datetime, timedelta
     from decimal import Decimal
     from itertools import permutations
 
@@ -247,6 +247,7 @@ def test_prediction_index_is_cumulative(postgres):
     with postgres.transaction(force_rollback=True):
         postgres.execute("""CREATE SCHEMA ml_control;
         CREATE TABLE ml_control.candidate(candidate_id uuid PRIMARY KEY);
+        CREATE TABLE ml_control.dataset(dataset_id uuid PRIMARY KEY);
         CREATE TABLE ml_control.prediction(prediction_id text,revision bigint,candidate_id uuid,decision text,score float,batch_id uuid);
         CREATE TABLE ml_control.batch_manifest(batch_id uuid,decision_at timestamptz);
         CREATE TABLE ml_control.batch_commit(batch_id uuid,snapshot_id bigint);
@@ -254,6 +255,7 @@ def test_prediction_index_is_cumulative(postgres):
         CREATE TABLE control.stream_delivery(generation uuid,topic text,partition_id int,kafka_offset bigint,window_id uuid,
             PRIMARY KEY(generation,topic,partition_id,kafka_offset))""")
         postgres.execute((DDL.parent / "V0033__prediction_index.sql").read_text())
+        postgres.execute((DDL.parent / "V0044__realtime_prediction_observations.sql").read_text())
         key = uuid4()
         postgres.execute("INSERT INTO ml_control.candidate VALUES (%s)", (key,))
         generation = uuid4()
@@ -303,6 +305,47 @@ def test_prediction_index_is_cumulative(postgres):
             pid = f"{index + 10:064x}"
             predictions.register(postgres, [add(pid, *item) for item in pair], [])
             assert outcome(pid) == ("DISPUTED", None, 2)
+
+        dataset = uuid4()
+        postgres.execute("INSERT INTO ml_control.dataset VALUES (%s)", (dataset,))
+        postgres.execute("""
+            GRANT USAGE ON SCHEMA ml_control TO ingest;
+            GRANT SELECT ON ALL TABLES IN SCHEMA ml_control TO ingest;
+            GRANT SELECT ON control.stream_delivery,control.risk_publication TO ingest;
+            GRANT INSERT ON ml_control.prediction_delivery,ml_control.prediction_observation TO ingest;
+        """)
+        event = dict(
+            score=0.6,
+            transaction_id="fixture-transaction",
+            feature_snapshot_id=str(dataset),
+            feature_hash="d" * 64,
+            feature_event_time=(stamp - timedelta(hours=2)).isoformat(),
+            available_at=(stamp - timedelta(hours=1)).isoformat(),
+        )
+        row = add("e" * 64, "0.6")
+        reference = predictions.observation(row[:4], event, row[-2])
+        with postgres.transaction():
+            postgres.execute("SET LOCAL ROLE ingest")
+            predictions.register(postgres, [row], [], [reference])
+            predictions.register(postgres, [row], [], [reference])
+            postgres.execute("RESET ROLE")
+        assert postgres.execute("""
+            SELECT encode(entity_key,'hex'),feature_snapshot_id,encode(feature_sha256,'hex')
+            FROM ml_control.prediction_observation
+        """).fetchall() == [(reference["entity_key"], dataset, event["feature_hash"])]
+        with pytest.raises(ValueError, match="observación comprometida"), postgres.transaction():
+            postgres.execute("SET LOCAL ROLE ingest")
+            predictions.register(postgres, [row], [], [dict(reference, entity_key="f" * 64)])
+        future = add("f" * 64, "0.6")
+        proof = predictions.observation(
+            future[:4],
+            dict(event, available_at=(stamp + timedelta(seconds=1)).isoformat()),
+            future[-2],
+        )
+        with pytest.raises(ValueError, match="observación comprometida"), postgres.transaction():
+            postgres.execute("SET LOCAL ROLE ingest")
+            predictions.register(postgres, [future], [], [proof])
+        assert outcome("f" * 64) is None
 
 
 def test_replayed_score_identity_is_independent_from_delivery_metadata():

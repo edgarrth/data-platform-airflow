@@ -1,6 +1,9 @@
 """AT-89. Inventario de Grafana y accesibilidad de las rutas publicadas."""
 
 import json
+import time
+
+import httpx
 
 from scripts.evidence import ROOT, record
 
@@ -19,6 +22,10 @@ SOURCES = {
 }
 
 
+class DatasourceUnavailable(RuntimeError):
+    pass
+
+
 def inspect(api, expected):
     sources = api.get("datasources").raise_for_status().json()
     if len(sources) != 2 or {s["uid"]: s["url"] for s in sources} != SOURCES:
@@ -31,7 +38,7 @@ def inspect(api, expected):
             api.get("datasources/uid/" + uid + "/health").raise_for_status().json()["status"]
             != "OK"
         ):
-            raise RuntimeError("Datasource sin respuesta " + uid)
+            raise DatasourceUnavailable("Datasource sin respuesta " + uid)
     dashboards = api.get("search", params={"type": "dash-db"}).raise_for_status().json()
     uids = {d["uid"] for d in dashboards}
     if len(uids) != 9 or len(dashboards) != 9 or uids != set(expected):
@@ -79,27 +86,43 @@ def datasource_identity(api):
     return [col[0] for col in columns]
 
 
-def main():
-    import httpx
-
-    ready = json.loads((ROOT / "artifacts/reports/startup/ready.json").read_bytes())
-    if set(ready["routes"].values()) != ROUTES.keys():
-        raise ValueError("El inventario de endpoints cambió")
+def observe(ready, grafana_key):
     routes = {}
     with httpx.Client(timeout=15, trust_env=False) as client:
         for port, route in ROUTES.items():
             url = f"http://127.0.0.1:{port}/" + route
             routes[url] = client.get(url).raise_for_status().status_code
-    key = (ROOT / ".secrets/platform/runtime/grafana_admin").read_text().strip()
     with httpx.Client(
-        base_url="http://127.0.0.1:3000/api", auth=("admin", key), timeout=15, trust_env=False
+        base_url="http://127.0.0.1:3000/api",
+        auth=("admin", grafana_key),
+        timeout=15,
+        trust_env=False,
     ) as api:
         data = inspect(api, ready["dashboards"])
         try:
             data["datasource_identity"] = datasource_identity(api)
         except (KeyError, ValueError, TypeError, httpx.HTTPError):
             data["datasource_identity"] = None
-    print(record("provisioning", dict(status="PASS", routes=routes, **data)).relative_to(ROOT))
+    return dict(routes=routes, **data)
+
+
+def main():
+    ready = json.loads((ROOT / "artifacts/reports/startup/ready.json").read_bytes())
+    if set(ready["routes"].values()) != ROUTES.keys():
+        raise ValueError("El inventario de endpoints cambió")
+    key = (ROOT / ".secrets/platform/runtime/grafana_admin").read_text().strip()
+    for delay in (3, 6, 12, None):
+        try:
+            data = observe(ready, key)
+            print(record("provisioning", dict(status="PASS", **data)).relative_to(ROOT))
+            return
+        except (DatasourceUnavailable, httpx.TransportError, httpx.HTTPStatusError) as error:
+            if delay is None or (
+                isinstance(error, httpx.HTTPStatusError)
+                and error.response.status_code not in {429, 500, 502, 503, 504}
+            ):
+                raise
+            time.sleep(delay)
 
 
 if __name__ == "__main__":

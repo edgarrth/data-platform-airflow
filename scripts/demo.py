@@ -1,6 +1,8 @@
 """Ejecuciones de diagnóstico en Airflow. Conserva la política de pausa de cada DAG."""
 
 import argparse
+import os
+import re
 import time
 from contextlib import ExitStack
 from datetime import UTC, datetime
@@ -24,22 +26,29 @@ REFERENCES = ("master_data_ingestion", "customer_fx_api_ingestion")
 class Airflow:
     def __init__(self, client):
         self.client = client
+        self.authenticate()
+
+    def authenticate(self):
+        self.client.headers.pop("Authorization", None)
         password = (ROOT / ".secrets/platform/airflow/airflow_admin").read_text()
-        result = client.post(
+        result = self.client.post(
             "/auth/token", json={"username": "admin", "password": password}
         ).raise_for_status()
-        client.headers["Authorization"] = "Bearer " + result.json()["access_token"]
+        self.client.headers["Authorization"] = "Bearer " + result.json()["access_token"]
 
     def request(self, method, path, **kwargs):
-        return (
-            self.client.request(method, "/api/v2/dags" + path, **kwargs).raise_for_status().json()
-        )
+        route = "/api/v2/dags" + path
+        result = self.client.request(method, route, **kwargs)
+        if result.status_code == 401:
+            self.authenticate()
+            result = self.client.request(method, route, **kwargs)
+        return result.raise_for_status().json()
 
     def pause(self, dag, value):
         self.request("PATCH", "/" + dag, json={"is_paused": value})
 
-    def run(self, dag, conf=None):
-        identity = "manual__demo_" + uuid4().hex
+    def run(self, dag, conf=None, *, identity=None):
+        identity = identity or "manual__demo_" + uuid4().hex
         body = dict(dag_run_id=identity, logical_date=None, conf=conf or {})
         self.request("POST", f"/{dag}/dagRuns", json=body)
         return identity
@@ -59,7 +68,7 @@ def drain(api, dags, deadline):
             time.sleep(3)
 
 
-def exercise(api, dags, timeout, *, conf=None, wait_for_windows=False):
+def exercise(api, dags, timeout, *, conf=None, wait_for_windows=False, on_pending=None):
     inventory = {
         row["dag_id"]: row["is_paused"]
         for row in api.request("GET", "", params={"limit": 100})["dags"]
@@ -101,6 +110,8 @@ def exercise(api, dags, timeout, *, conf=None, wait_for_windows=False):
                         print(dag, row["run_type"], "confirmado", flush=True)
                         break
             if pending:
+                if on_pending:
+                    on_pending(api, pending)
                 time.sleep(5)
         if pending:
             raise TimeoutError("Sin confirmación de " + ", ".join(pending))
@@ -127,7 +138,15 @@ def main():
         action="store_true",
         help="Procesar el historial de riesgo de las etapas P06, P07, P09, P27, P16 y P26",
     )
+    parser.add_argument("--observe-sftp-throughout", action="store_true")
     opts = parser.parse_args()
+    if opts.observe_sftp_throughout and (
+        opts.dags
+        or opts.risk_history
+        or opts.wait_for_windows
+        or not re.fullmatch(r"edep-test-[a-f0-9]{16}", os.getenv("COMPOSE_PROJECT_NAME", ""))
+    ):
+        parser.error("La observación continua durante la suite requiere el laboratorio aislado")
     if opts.risk_history and (
         not opts.dags
         or set(opts.dags)
@@ -143,6 +162,14 @@ def main():
         parser.error("Se requieren los DAG propietarios del historial.")
     with httpx.Client(base_url="http://127.0.0.1:8080", trust_env=False, timeout=20) as client:
         api = Airflow(client)
+        if opts.observe_sftp_throughout:
+            dag = FILES[-1]
+            if api.request("GET", "/" + dag)["is_paused"]:
+                api.pause(dag, False)
+            print(
+                record("sftp-observation-start", dict(dag=dag, status="ENABLED")).relative_to(ROOT)
+            )
+            return
         dags = opts.dags
         if not dags:
             # Una repetición sin nuevos archivos no debe esperar otro evento.

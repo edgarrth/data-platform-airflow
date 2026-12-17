@@ -11,6 +11,7 @@ from uuid import UUID, uuid4, uuid5
 
 from psycopg.types.json import Jsonb
 
+from ..python.governance.lineage_transport import spark_settings
 from ..python.operations.lab_storage import client, credentials
 from ..python.processing.financial import latest
 from ..python.processing.plans import digest
@@ -36,7 +37,8 @@ def delta_session():
         "spark.databricks.delta.snapshotPartitions": "2",
         "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension",
         "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
-        "spark.redaction.regex": "(?i)secret|password|token|access[.]?key|credential",
+        "spark.redaction.regex": "(?i)secret|password|token|access[.]?key|credential|jaas",
+        **spark_settings(),
     }
     settings.update(storage_options())
     spark = SparkSession.builder.appName("edep-format-lab").config(map=settings).getOrCreate()

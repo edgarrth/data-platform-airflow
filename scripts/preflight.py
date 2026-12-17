@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 from scripts.evidence import ROOT, record
+from scripts.host_env import java_version
 
 GIB = 1024**3
 
@@ -83,6 +84,10 @@ def inspect(mode: str) -> dict[str, object]:
         checks["nft"] = query("/usr/sbin/nft", "--version")
         if not checks["bubblewrap"] or not checks["nft"]:
             issues.append("Se requieren Bubblewrap y nftables para el aislamiento del modo host.")
+        try:
+            checks["java"] = java_version()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            issues.append("Definir JAVA_HOME con el JDK 17 de Spark antes de iniciar el modo host.")
     if float(host.get("engine_memory_gib", host["memory_gib"])) < 22.5:
         warnings.append(
             "RAM inferior a la estimación inicial de 22,5 GiB más margen. Revisar WSL y medir el conjunto."

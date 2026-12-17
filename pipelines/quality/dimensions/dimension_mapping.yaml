@@ -1,0 +1,6 @@
+accuracy: {native: Accuracy, label: Exactitud}
+completeness: {native: Completeness, label: Completitud}
+consistency: {native: Consistency, label: Consistencia}
+validity: {native: Validity, label: Validez}
+timeliness: {native: null, label: Actualidad}
+uniqueness: {native: Uniqueness, label: Unicidad}

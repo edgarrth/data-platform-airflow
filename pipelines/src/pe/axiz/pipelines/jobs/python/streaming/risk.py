@@ -98,6 +98,7 @@ def decode(db, s3, item):
     releases = {}
     accepted = []
     rejected = []
+    observations = []
     for record in records(db, s3, item):
         position = (item["generation"], topic, record["partition"], record["offset"])
         try:
@@ -113,6 +114,12 @@ def decode(db, s3, item):
             if scoring:
                 if event["model_version"] is not None:
                     signature = predictions.signature(event)
+                provenance = predictions.provenance(event)
+                reference = (
+                    predictions.observation(position, event, provenance)
+                    if event["model_version"] is not None
+                    else None
+                )
                 accepted.append(
                     (
                         *position,
@@ -122,10 +129,12 @@ def decode(db, s3, item):
                         predictions.moment(event["decision_at"]),
                         event["decision"],
                         Decimal(str(event["score"])) if event["score"] is not None else None,
-                        predictions.provenance(event),
+                        provenance,
                         predictions.POLICY,
                     )
                 )
+                if reference:
+                    observations.append(reference)
         except (ValueError, KeyError, TypeError, OverflowError):
             if not scoring:
                 raise
@@ -142,7 +151,7 @@ def decode(db, s3, item):
             ):
                 continue
         seen[index] = (signature, event, record)
-    disputed = predictions.register(db, accepted, rejected) if scoring else set()
+    disputed = predictions.register(db, accepted, rejected, observations) if scoring else set()
     for (key, revision), (signature, event, record) in seen.items():
         if (key, revision) in disputed:
             continue

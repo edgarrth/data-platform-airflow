@@ -173,7 +173,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT created_at,mesh,dag_id,reason,resolved_at,url FROM ops_reporting.alerts WHERE $__timeFilter(created_at) ORDER BY 1 DESC LIMIT 100"
+          "rawSql": "SELECT a.created_at,a.mesh,a.dag_id,a.reason,d.state AS local_delivery,d.attempts,d.received_at,d.severity,d.policy_version,d.task_id,d.map_index,d.try_number,d.source,d.airflow_audit_event,d.airflow_audit_id,a.resolved_at,a.url FROM ops_reporting.alerts a LEFT JOIN ops_reporting.alert_delivery_summary d USING (event_id) WHERE $__timeFilter(a.created_at) ORDER BY 1 DESC LIMIT 100"
         }
       ],
       "fieldConfig": {

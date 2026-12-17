@@ -1,5 +1,10 @@
 """G03 y G04. Reconciliación de resultados preexistentes y contratos de tablas."""
 
+import os
+from pathlib import Path
+
+import yaml
+
 from . import column_checks
 from .bindings import verify_contract, verify_table
 from .inventory import BASE, cuts
@@ -67,17 +72,30 @@ def quality(db, client):
         WHERE p.case_id=%s ORDER BY q.finished_at""",
         (QUALITY_CASE,),
     ).fetchall()
+    definitions = yaml.safe_load(
+        (
+            Path(os.getenv("EDEP_QUALITY", "/opt/edep/quality"))
+            / "dimensions/dimension_mapping.yaml"
+        ).read_bytes()
+    )
     cases = {}
     count = 0
     for identity, rule, phase, dimension, state, denominator, errors, ended, version in rows:
         name = f"edep_{rule}_{phase}_v{version}"
         if name not in cases:
+            dimension_label = definitions[dimension]
+            native = (
+                {"dataQualityDimension": dimension_label["native"]}
+                if dimension_label["native"]
+                else {}
+            )
             definition = client.entity(root + "testDefinitions", name, missing=True) or client.put(
                 root + "testDefinitions",
                 name=name,
                 entityType="TABLE",
                 testPlatforms=["Other"],
-                description=f"Control {rule} sobre liquidaciones. Dimensión {dimension}, fase {phase}.",
+                description=f"Control {rule} sobre liquidaciones. Dimensión {dimension_label['label']}, fase {phase}.",
+                **native,
             )
             case = client.entity(root + "testCases", fqn + "." + name, missing=True) or client.put(
                 root + "testCases",
@@ -85,6 +103,7 @@ def quality(db, client):
                 testDefinition=definition["fullyQualifiedName"],
                 entityLink=f"<#E::table::{fqn}>",
                 description=f"Resultados de {rule} calculados por P11 en {phase}",
+                **native,
             )
             trace(client, case, rule, phase, dimension, write=True)
             cases[name] = case["fullyQualifiedName"]
@@ -95,12 +114,12 @@ def quality(db, client):
 
         def exists(path=target, ts=stamp, expected=detail, expected_status=status):
             data = client.get(path, startTs=ts - 1, endTs=ts + 1)["data"]
-            return any(
-                item["timestamp"] == ts
-                and item.get("result") == expected
-                and item["testCaseStatus"] == expected_status
-                for item in data
-            )
+            for item in data:
+                if item["timestamp"] == ts:
+                    if item.get("result") != expected or item["testCaseStatus"] != expected_status:
+                        raise ValueError("Colisión de fecha entre evaluaciones de calidad")
+                    return True
+            return False
 
         if not exists():
             client.call("POST", target, dict(timestamp=stamp, testCaseStatus=status, result=detail))
@@ -116,6 +135,7 @@ def quality(db, client):
 
 def contracts(db, client, *, write=True):
     from .attestation import attest
+    from .inventory import link_physical
 
     ids = {}
     verify_organization(client)
@@ -156,8 +176,10 @@ def contracts(db, client, *, write=True):
         assets[name] = item
     for src, dst in EDGES:
         if src not in assets or dst not in assets:
-            raise ValueError(f"Falta un activo de linaje {src} → {dst}")
+            raise ValueError(f"Falta un activo de linaje entre {src} y {dst}")
         reconcile(client, assets[src], assets[dst], write=False)
+    if write:
+        link_physical(db, client, assets, write=False)
     for name in PROFILES:
         profile(db, client, name, write=False)
     verify_controls(db, client)

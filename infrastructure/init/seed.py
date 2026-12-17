@@ -11,6 +11,7 @@ import paramiko
 from bson import Decimal128
 from confluent_kafka import Consumer, KafkaError, KafkaException, Producer, TopicPartition
 from pe.axiz.simulators.generator.baseline import Baseline, encode
+from pe.axiz.simulators.generator.history import merchant_category
 from pe.axiz.simulators.generator.references import seed_file
 from pe.axiz.simulators.generator.settlement_inputs import supplements
 from psycopg.types.json import Jsonb
@@ -43,7 +44,7 @@ def relational(model):
         cur.executemany(
             "INSERT INTO payments.merchants(merchant_id,name_synthetic,mcc,status,effective_at) VALUES (%s,%s,%s,'ACTIVE',%s) ON CONFLICT DO NOTHING",
             (
-                (f"MER-{i:05}", f"Comercio {i}", str(5000 + i % 500), effective)
+                (f"MER-{i:05}", f"Comercio {i}", merchant_category(i), effective)
                 for i in range(1, counts["merchants"] + 1)
             ),
         )

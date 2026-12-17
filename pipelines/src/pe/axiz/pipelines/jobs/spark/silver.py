@@ -44,8 +44,11 @@ def references(spark, db, s3, inputs):
     from datetime import datetime, time
     from zoneinfo import ZoneInfo
 
+    from ..python.operations.historical import protect_merchant_history
     from ..python.processing.conformance import utc
 
+    with runtime.warehouse() as target:
+        protect_merchant_history(db, target, inputs, values["merchants"].values())
     if not values["fx_rates"]:
         raise Rejection("EMPTY_REFERENCE", {"_entity": "fx_rates"})
     origin = datetime.combine(

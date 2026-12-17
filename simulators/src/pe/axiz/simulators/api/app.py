@@ -14,6 +14,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 from pe.axiz.data_engineering.security.crypto.keysets import KeyProvider
 
+from .ops_alerts import router as alert_router
 from .references import reference_router
 from .secure_preview.identity import Accounts
 from .secure_preview.repository import Preview
@@ -64,7 +65,7 @@ def create_app() -> FastAPI:
         for v, sha in json.loads((private / "field_registry").read_text()).items()
     }
 
-    def connection(database, role):
+    def connection(database, role, application_name="secure-preview"):
         return psycopg.connect(
             host=host,
             port=port,
@@ -73,7 +74,7 @@ def create_app() -> FastAPI:
             password=(private / role).read_text().strip(),
             connect_timeout=4,
             autocommit=True,
-            application_name="secure-preview",
+            application_name=application_name,
         )
 
     preview = Preview(
@@ -82,6 +83,12 @@ def create_app() -> FastAPI:
         KeyProvider({"field": field}, approved),
     )
     app.include_router(create_router(preview, Accounts(private / "preview_accounts")))
+    app.include_router(
+        alert_router(
+            partial(connection, "platform_control", "alert_receiver", "operations-receiver"),
+            private / "ops_alert_token",
+        )
+    )
     logging.getLogger("uvicorn.access").addFilter(HealthFilter())
     return app
 

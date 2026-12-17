@@ -53,6 +53,18 @@ secrets:
     file: ${SOURCE_PRIVATE:?}/semantic_publisher
   ml_validator:
     file: ${SOURCE_PRIVATE:?}/ml_validator
+  delivery_operator:
+    file: ${SOURCE_PRIVATE:?}/delivery_operator
+  operations_approver:
+    file: ${SOURCE_PRIVATE:?}/operations_approver
+  alert_dispatcher:
+    file: ${SOURCE_PRIVATE:?}/alert_dispatcher
+  alert_receiver:
+    file: ${SOURCE_PRIVATE:?}/alert_receiver
+  alert_callback:
+    file: ${SOURCE_PRIVATE:?}/alert_callback
+  ops_alert_token:
+    file: ${PRIVATE_ROOT:?}/runtime/ops_alert_token
   ml_storage:
     file: ${PRIVATE_ROOT:?}/access/ml_storage
   delivery_reader:
@@ -157,6 +169,8 @@ secrets:
     file: ${PRIVATE_ROOT:?}/airflow/cache
   airflow_observer:
     file: ${PRIVATE_ROOT:?}/airflow/airflow_observer
+  airflow_recovery:
+    file: ${PRIVATE_ROOT:?}/airflow/airflow_recovery
   airflow_admin:
     file: ${PRIVATE_ROOT:?}/airflow/airflow_admin
   PG_PLATFORM_CONTROL:
@@ -173,10 +187,16 @@ secrets:
     file: ${PRIVATE_ROOT:?}/runtime/om_publish
   om_admin:
     file: ${PRIVATE_ROOT:?}/runtime/om_admin
+  om_catalog_reader:
+    file: ${PRIVATE_ROOT:?}/runtime/om_catalog_reader
   OBJECT_STORAGE:
     file: ${PRIVATE_ROOT:?}/access/OBJECT_STORAGE
   profile_reader:
     file: ${PRIVATE_ROOT:?}/access/profile_reader
+  operations_storage:
+    file: ${PRIVATE_ROOT:?}/access/operations_storage
+  retention_storage:
+    file: ${PRIVATE_ROOT:?}/access/retention_storage
   lab_reader:
     file: ${PRIVATE_ROOT:?}/access/lab_reader
   lab_storage:
@@ -230,6 +250,7 @@ x-airflow: &airflow
     AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: "1"
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
     SFTP_ROUTE_POLICY: ${SFTP_ROUTE_POLICY:-hybrid}
+    DEMO_SCHEDULES: ${DEMO_SCHEDULES:-false}
   secrets: [application, broker, jwt, fernet, api]
   volumes: [airflow-logs:/opt/airflow/logs]
   depends_on:
@@ -301,7 +322,7 @@ services:
     command: [infrastructure.init.platform]
     networks: [data-net, stream-net, source-net]
     secrets: [pg_admin, om_db, jdbc, access, secret, source_admin, preview_reader, preview_audit_writer,
-              source_seed, source_cdc, master_reader, ingest, publisher, semantic_publisher, semantic_reader, delivery_reader, ml_validator, metrics, stream_writer,
+              source_seed, source_cdc, master_reader, ingest, publisher, semantic_publisher, semantic_reader, delivery_reader, ml_validator, delivery_operator, operations_approver, alert_dispatcher, alert_receiver, alert_callback, metrics, stream_writer,
               mongo_admin, mongo_seed, mongo_cdc, mongo_poll, mongo_catalog, kafka_admin]
     volumes:
       - ${PRIVATE_ROOT:?}/access:/state
@@ -352,7 +373,7 @@ services:
   source-api:
     extends: {file: compose/sources.yaml, service: source-api}
     networks: [source-net, data-net, ui-net, observability-net]
-    secrets: [source_metrics]
+    secrets: [source_metrics, alert_receiver, ops_alert_token]
     depends_on:
       platform-init: {condition: service_completed_successfully}
   kafka-connect:
@@ -375,7 +396,7 @@ services:
     <<: *airflow
     build: {context: .., dockerfile: infrastructure/images/runtime/airflow/Dockerfile, network: none}
     command: [init]
-    secrets: [application, broker, jwt, fernet, api, airflow_admin, airflow_observer]
+    secrets: [application, broker, jwt, fernet, api, airflow_admin, airflow_observer, airflow_recovery]
     depends_on:
       postgres-airflow: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -392,13 +413,19 @@ services:
   airflow-scheduler:
     <<: *airflow
     command: [scheduler]
+    networks: [control-net, observability-net, stream-net]
+    secrets: [application, broker, jwt, fernet, api, kafka_producer]
+    user: "${RUNTIME_UID:?}:0"
   airflow-dag-processor:
     <<: *airflow
+    networks: [control-net, data-net, observability-net]
+    secrets: [application, broker, jwt, fernet, api, alert_callback]
     command: [dag-processor]
   airflow-triggerer:
     <<: *airflow
-    networks: [control-net, observability-net, stream-net]
-    secrets: [application, broker, jwt, fernet, api, kafka_reader]
+    networks: [control-net, observability-net, stream-net, source-net]
+    secrets: [application, broker, jwt, fernet, api, kafka_reader, SFTP_SETTLEMENTS, collector_key]
+    user: "${RUNTIME_UID:?}:0"
     command: [triggerer]
   airflow-worker:
     <<: *airflow
@@ -419,11 +446,13 @@ services:
       CRYPTO_FIELD_DIR: /run/secrets/crypto/field
       SFTP_ROUTES: /opt/edep/config/sftp/ingestion.yaml
       SFTP_ROUTE_POLICY: ${SFTP_ROUTE_POLICY:-hybrid}
+      DEMO_SCHEDULES: ${DEMO_SCHEDULES:-false}
+      STREAM_WINDOW_SECONDS: ${STREAM_WINDOW_SECONDS:-}
     depends_on:
       platform-init: {condition: service_completed_successfully}
       airflow-api-server: {condition: service_healthy}
     networks: [control-net, data-net, source-net, stream-net, metadata-net, observability-net]
-    secrets: [application, broker, jwt, fernet, api, collector_key, mongo_poll, PG_PLATFORM_CONTROL, PG_SOURCE, HTTP_CUSTOMER_FX, OBJECT_STORAGE, SFTP_SETTLEMENTS, spark_storage, lab_storage, lab_reader, profile_reader, ml_storage, publisher, om_publish, semantic_publisher, semantic_reader, delivery_reader, exporter_key, host_public, airflow_observer]
+    secrets: [application, broker, jwt, fernet, api, collector_key, mongo_poll, kafka_producer, kafka_reader, PG_PLATFORM_CONTROL, PG_SOURCE, HTTP_CUSTOMER_FX, OBJECT_STORAGE, SFTP_SETTLEMENTS, spark_storage, lab_storage, lab_reader, profile_reader, operations_storage, retention_storage, ml_storage, publisher, om_publish, semantic_publisher, semantic_reader, delivery_reader, exporter_key, host_public, airflow_observer, airflow_recovery, alert_dispatcher, alert_callback, ops_alert_token]
     volumes:
       - airflow-logs:/opt/airflow/logs
       - ${CRYPTO_HOST_ROOT:?}/raw:/run/secrets/crypto/raw:ro
@@ -465,7 +494,7 @@ services:
     environment:
       EDEP_PROJECT_ID: ${EDEP_PROJECT_ID:?}
       STREAM_MICROBATCH_INTERVAL: ${STREAM_MICROBATCH_INTERVAL:-2 seconds}
-      STREAM_WINDOW_SECONDS: ${STREAM_WINDOW_SECONDS:-1800}
+      STREAM_WINDOW_SECONDS: ${STREAM_WINDOW_SECONDS:-}
     secrets: [kafka_stream, stream_writer, stream_storage]
     volumes: [streaming-checkpoints:/var/lib/spark/checkpoints]
     depends_on:
@@ -519,6 +548,7 @@ services:
         parallelism.default: 1
         s3.endpoint: http://rustfs:9000
         s3.path.style.access: true
+        s3.directory.marker.retention: keep
         s3.connection.ssl.enabled: false
         s3.region: us-east-1
         execution.checkpointing.interval: 10s
@@ -617,7 +647,7 @@ services:
     <<: *platform
     networks: [control-net, stream-net, data-net, source-net, metadata-net, observability-net]
     command: [infrastructure.init.ready]
-    secrets: [grafana_admin, om_admin, metrics, mongo_poll, kafka_reader, airflow_admin, om_publish]
+    secrets: [grafana_admin, om_admin, metrics, mongo_poll, kafka_reader, airflow_admin, om_publish, om_catalog_reader]
     environment:
       EDEP_ALERT_TO: ${EDEP_ALERT_TO:-operaciones@lab.invalid}
       FLINK_TASK_SLOTS: ${FLINK_TASK_SLOTS:-4}

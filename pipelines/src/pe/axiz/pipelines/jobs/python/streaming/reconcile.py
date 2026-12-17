@@ -104,8 +104,8 @@ def windows(db):
         LEFT JOIN control.cdc_validation c USING(window_id)
         WHERE w.dataset LIKE 'cdc.%%' AND w.closed_at IS NOT NULL AND o.claimed_at IS NOT NULL
           AND o.quarantined_at IS NULL
-          AND (c.window_id IS NULL OR c.emitted_at IS NULL OR (c.comparison='PENDING_CUT' AND w.dataset IN
-          ('cdc.pg.source.payments.customers','cdc.pg.source.payments.merchants')))
+          AND (c.window_id IS NULL OR c.emitted_at IS NULL OR (c.comparison='PENDING_CUT'
+          AND (c.snapshot_records IS NULL OR c.snapshot_records>0)))
           ORDER BY c.window_id IS NOT NULL,w.closed_at LIMIT 32""").fetchall()
     return [
         dict(window_id=str(key), generation=str(generation), dataset=topic)
@@ -118,6 +118,7 @@ def reconcile(db, s3, item, owner):
     entity = CDC[topic]
     changes = []
     snapshots = set()
+    snapshot_records = 0
     for record in records(db, s3, item):
         op, identity, business, version = envelope(record)
         changes.append(
@@ -133,8 +134,9 @@ def reconcile(db, s3, item, owner):
         )
         if op == "r":
             snapshots.add(version)
+            snapshot_records += 1
     comparison = "PENDING_CUT"
-    if snapshots and len(snapshots) == len(changes):
+    if snapshots:
         if entity in ("customers", "merchants"):
             from ..ingestion.masters import frozen_versions
 
@@ -152,16 +154,32 @@ def reconcile(db, s3, item, owner):
     with db.transaction():
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("cdc." + topic,))
         existing = db.execute(
-            "SELECT comparison,emitted_at FROM control.cdc_validation WHERE window_id=%s",
+            "SELECT comparison,emitted_at,snapshot_records FROM control.cdc_validation WHERE window_id=%s",
             (item["window_id"],),
         ).fetchone()
         if existing:
-            if existing[0] == "PENDING_CUT" and comparison == "MATCH":
+            recorded, emitted, recorded_snapshots = existing
+            if recorded_snapshots is not None and recorded_snapshots != snapshot_records:
+                raise ValueError("Cambió el conteo de snapshot de la ventana CDC")
+            if recorded == "PENDING_CUT" and (comparison == "MATCH" or recorded_snapshots is None):
                 db.execute(
-                    "UPDATE control.cdc_validation SET comparison='MATCH' WHERE window_id=%s",
-                    (item["window_id"],),
+                    """UPDATE control.cdc_validation
+                       SET comparison=%s,snapshot_records=%s,emitted_at=NULL
+                       WHERE window_id=%s""",
+                    (comparison, snapshot_records, item["window_id"]),
                 )
-            return {**item, "existing": existing[1] is not None, "comparison": comparison}
+                return {
+                    **item,
+                    "existing": False,
+                    "comparison": comparison,
+                    "snapshot_records": snapshot_records,
+                }
+            return {
+                **item,
+                "existing": emitted is not None,
+                "comparison": recorded,
+                "snapshot_records": snapshot_records,
+            }
         issue = db.execute(CHECK_CONTINUITY, (item["window_id"],)).fetchone()
         if issue:
             raise ValueError(
@@ -179,8 +197,15 @@ def reconcile(db, s3, item, owner):
             )
             count = cur.rowcount
         db.execute(
-            """INSERT INTO control.cdc_validation(window_id,run_id,accepted,duplicates,comparison)
-            VALUES (%s,%s,%s,%s,%s)""",
-            (item["window_id"], owner, count, len(changes) - count, comparison),
+            """INSERT INTO control.cdc_validation
+            (window_id,run_id,accepted,duplicates,comparison,snapshot_records)
+            VALUES (%s,%s,%s,%s,%s,%s)""",
+            (item["window_id"], owner, count, len(changes) - count, comparison, snapshot_records),
         )
-        return {**item, "existing": False, "accepted": count, "comparison": comparison}
+        return {
+            **item,
+            "existing": False,
+            "accepted": count,
+            "comparison": comparison,
+            "snapshot_records": snapshot_records,
+        }

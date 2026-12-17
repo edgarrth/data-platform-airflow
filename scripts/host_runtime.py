@@ -15,6 +15,7 @@ from tempfile import NamedTemporaryFile
 from urllib.request import ProxyHandler, build_opener
 
 from scripts.evidence import ROOT
+from scripts.host_env import java_home, java_version
 from scripts.host_network import (
     APPS,
     addresses,
@@ -37,6 +38,19 @@ CHECKS = {
     "airflow-api-server": "8080/api/v2/monitor/health",
     "openmetadata-server": "8585/healthcheck",
 }
+AIRFLOW_POLICY = "pe.axiz.data_engineering.operations.notifiers"
+
+
+def verify_airflow_policy():
+    python = ENVS / "edep-airflow/bin/python"
+    script = (
+        "from importlib.metadata import entry_points; "
+        "print('\\n'.join(e.value for e in entry_points(group='airflow.policy') "
+        "if e.name == 'edep_operations'))"
+    )
+    values = subprocess.check_output([python, "-I", "-c", script], text=True, timeout=15)
+    if values.splitlines() != [AIRFLOW_POLICY]:
+        raise RuntimeError("Falta la política local de Airflow. Ejecutar make host-env.")
 
 
 def directory(path):
@@ -83,7 +97,7 @@ def command(config, name, override=None):
         else "python"
     )
     prefix = ENVS / ("edep-" + suite)
-    java = Path(os.environ["JAVA_HOME"]).resolve(strict=True)
+    java = java_home()
     paths = [
         ROOT,
         ROOT / "pipelines/src",
@@ -155,6 +169,7 @@ def command(config, name, override=None):
         mount(STATE / "airflow", "/opt/airflow", True)
         mount(ROOT / "pipelines/dags", "/opt/airflow/dags")
         mount(ROOT / "infrastructure/config", "/opt/edep/config")
+        mount(ROOT / "pipelines/config", "/opt/edep/pipelines-config")
         mount(ROOT / "infrastructure/init", "/opt/edep/init")
         env.update(
             AIRFLOW_HOME="/opt/airflow",
@@ -192,6 +207,9 @@ def command(config, name, override=None):
             ):
                 (jar,) = (BUILD / "jars").glob(pattern)
                 mount(jar, "/opt/edep/iceberg-" + key + ".jar")
+            for pattern in ("openlineage-spark_*.jar", "kafka-clients-*.jar"):
+                (jar,) = (BUILD / "jars").glob(pattern)
+                mount(jar, "/opt/edep/lineage/" + jar.name)
             for pattern in ("delta-*.jar", "hadoop-aws-*.jar", "bundle-*.jar"):
                 for jar in (BUILD / "jars").glob(pattern):
                     mount(jar, "/opt/edep/delta/" + jar.name)
@@ -215,6 +233,7 @@ def command(config, name, override=None):
     elif name == "spark-streaming":
         mount(STATE / "checkpoints", "/var/lib/spark/checkpoints", True)
         mount(ROOT / "infrastructure/init/streaming.py", "/opt/edep/streaming.py")
+        mount(ROOT / "pipelines/config", "/opt/edep/pipelines-config")
         jars = sorted(
             [
                 *(BUILD / "jars").glob("spark-*-kafka*.jar"),
@@ -267,6 +286,7 @@ def run(config, nodes):
         cleanup.callback(closing)
 
         def start(name, once=False):
+            print(name, "arrancando", flush=True)
             args, env = command(config, name)
             log = cleanup.enter_context((STATE / (name + ".log")).open("wb"))
             with defer_signals():
@@ -280,6 +300,7 @@ def run(config, nodes):
                         raise TimeoutError(name)
                     time.sleep(1)
                 if child.returncode:
+                    print(name, "terminado", child.returncode, flush=True)
                     raise RuntimeError("Falló " + name)
             else:
                 children[name] = child
@@ -299,7 +320,8 @@ def run(config, nodes):
                     raise RuntimeError("Cambió la red o el filtro de laboratorio")
                 checked = time.monotonic()
             for key, child in children.items():
-                if child.poll() is not None:
+                if (exit_code := child.poll()) is not None:
+                    print(key, "terminado", exit_code, flush=True)
                     raise RuntimeError("Proceso terminado " + key)
 
         def wait(key):
@@ -431,6 +453,8 @@ def supervise(lock, args):
         if (STATE / "filter").exists() or listeners():
             raise RuntimeError("No se ha confirmado la limpieza de host")
         return
+    java_version()
+    verify_airflow_policy()
     config = inspect_services()
     if args.probe:
         prepare({})

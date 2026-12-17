@@ -84,14 +84,16 @@ def reconciliation():
         from pe.axiz.pipelines.jobs.python.streaming.reconcile import CDC
 
         events = get_current_context()["outlet_events"]
+        emitted = []
         for item in items:
-            if item["existing"]:
+            if item["existing"] or (item["comparison"] != "MATCH" and item["snapshot_records"]):
                 continue
             name = CDC[item["dataset"]]
             events[ASSETS].add(
                 Asset(f"bronze.{name}.cdc_validated"), extra={"window_id": item["window_id"]}
             )
-        return [item["window_id"] for item in items if not item["existing"]]
+            emitted.append(item["window_id"])
+        return emitted
 
     @task
     def confirm_emission(ids):

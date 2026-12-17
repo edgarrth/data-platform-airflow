@@ -16,6 +16,7 @@ from pe.axiz.data_engineering.security.crypto.keysets import KeyProvider, KeyUna
 from pe.axiz.pipelines.jobs.python.ingestion import protected
 from pe.axiz.pipelines.jobs.python.ingestion import sftp_control as control
 from pe.axiz.pipelines.jobs.python.processing import ledger
+from pe.axiz.pipelines.jobs.python.processing.plans import settlement_publications
 from pe.axiz.pipelines.jobs.python.processing.quality import Link, Reference
 from pe.axiz.simulators.generator.settlements import scenario, source_csv
 
@@ -174,7 +175,7 @@ def upload(producer, data):
     producer.utime(PATH, (1767243600, 1767243600))
 
 
-def test_sftp_replacement():
+def test_sftp_replacement(monkeypatch):
     route = control.Route.load(
         ROOT / "infrastructure/config/sftp/ingestion.yaml", dotenv_values(ROOT / ".env.example")
     )
@@ -214,7 +215,32 @@ def test_sftp_replacement():
         conn.execute("UPDATE control.sftp_observation SET rehash_due_at=now()-interval '1s'")
         reserved = control.rehash_due(conn, route, "check")
         assert not control.rehash_due(conn, route, "competitor")
+        reread = protected.reread
+
+        def expire_during_read(sftp, row, settings):
+            result = reread(sftp, row, settings)
+            conn.execute(
+                "UPDATE control.sftp_observation SET lease_until=clock_timestamp()-interval '1s'"
+                " WHERE candidate_id=%s",
+                (row["candidate_id"],),
+            )
+            return result
+
+        with monkeypatch.context() as fault:
+            fault.setattr(protected, "reread", expire_during_read)
+            assert protected.rehash(conn, reader, route, "check", reserved) == {
+                "verified": 0,
+                "changed": 0,
+            }
+        assert conn.execute(
+            "SELECT count(*) FROM control.sftp_observation WHERE current_generation AND status='RAW_COMMITTED'"
+        ).fetchone() == (1,)
+        assert control.rehash_due(conn, route, "competitor") == reserved
         assert protected.rehash(conn, reader, route, "check", reserved) == {
+            "verified": 0,
+            "changed": 0,
+        }
+        assert protected.rehash(conn, reader, route, "competitor", reserved) == {
             "verified": 0,
             "changed": 1,
         }
@@ -229,6 +255,22 @@ def test_sftp_replacement():
         )
         with lab.connection("platform_control", admin=True) as admin:
             check_incident(admin, quality["wrong_net"], quality["recovered"])
+            permit = """INSERT INTO control.settlement_source_revision
+                        (capture_id,previous_quality_plan_id,variant)
+                        VALUES (%s,%s,'wrong_net')"""
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), admin.transaction():
+                admin.execute("SET LOCAL SESSION AUTHORIZATION ingest")
+                admin.execute(permit, (updated[0], quality["baseline"]))
+            with pytest.raises(psycopg.errors.RaiseException), admin.transaction():
+                admin.execute("SET LOCAL SESSION AUTHORIZATION quality_owner")
+                admin.execute(permit, (ids[0], quality["wrong_net"]))
+            with admin.transaction():
+                admin.execute("SET LOCAL SESSION AUTHORIZATION quality_owner")
+                admin.execute(permit, (updated[0], quality["baseline"]))
+            [current] = settlement_publications(admin)
+            assert current["batch"] == str(updated[0])
+            assert current["previous_quality_plan"] == quality["baseline"]
+            assert current["variant"] == "wrong_net"
         protected.check_object(
             s3,
             receipt["object_uri"].removeprefix("s3://bronze/"),

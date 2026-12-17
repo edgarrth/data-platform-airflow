@@ -221,14 +221,17 @@ def main():
         "lab_storage",
         "lab_reader",
         "profile_reader",
+        "operations_storage",
+        "retention_storage",
         "ml_storage",
     ):
         if not (folder / "access" / key).exists():
             write(folder / "access" / key, "", shared=False)
     (folder / "spark").mkdir(mode=0o700, exist_ok=True)
-    observer = folder / "airflow/airflow_observer"
-    if not observer.exists():
-        write(observer, secrets.token_hex(24), shared=True)
+    for name in ("airflow_observer", "airflow_recovery"):
+        user = folder / "airflow" / name
+        if not user.exists():
+            write(user, secrets.token_hex(24), shared=True)
     exporter = folder / "sftp/exporter"
     if not exporter.exists() and not exporter.with_suffix(".pub").exists():
         subprocess.run(
@@ -249,13 +252,27 @@ def main():
         )
     if not exporter.is_file() or not exporter.with_suffix(".pub").is_file():
         raise RuntimeError("Falta parte del par de claves de entrega")
-    for role in ("semantic_publisher", "semantic_reader", "delivery_reader", "ml_validator"):
+    for role in (
+        "semantic_publisher",
+        "semantic_reader",
+        "delivery_reader",
+        "ml_validator",
+        "delivery_operator",
+        "operations_approver",
+        "alert_dispatcher",
+        "alert_receiver",
+        "alert_callback",
+    ):
         if not (folder / "source" / role).exists():
             write(folder / "source" / role, secrets.token_hex(24))
     if not (folder / "runtime/om_publish").exists():
         write(folder / "runtime/om_publish", "Ed!6" + secrets.token_hex(20))
+    if not (folder / "runtime/om_catalog_reader").exists():
+        write(folder / "runtime/om_catalog_reader", "Ed!6" + secrets.token_hex(20))
     if not (folder / "runtime/source_metrics").exists():
         write(folder / "runtime/source_metrics", secrets.token_hex(32), shared=True)
+    if not (folder / "runtime/ops_alert_token").exists():
+        write(folder / "runtime/ops_alert_token", secrets.token_hex(32), shared=True)
     if not env.exists():
         values = json.loads((folder / "identity").read_text())
         values.update(RUNTIME_UID=os.getuid(), RUNTIME_GID=os.getgid(), PRIVATE_ROOT=folder)

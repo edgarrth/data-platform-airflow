@@ -3,6 +3,7 @@
 from psycopg.types.json import Jsonb
 
 from ..processing.plans import digest
+from . import source_assets
 from .bindings import schema_signature
 from .inventory import BASE, column, metadata
 from .lineage import EDGES, links
@@ -55,7 +56,7 @@ def provenance(db, release):
         if digest(source) != sha or snapshots != item["snapshots"]:
             raise ValueError("Corte Silver inconsistente")
         for table in snapshots:
-            origins["silver." + table] = dict(
+            origin = dict(
                 plan=item["plan"],
                 input_hash=sha.hex(),
                 parents=source["snapshots"],
@@ -67,6 +68,13 @@ def provenance(db, release):
                     name: [w["window_id"] for w in data] for name, data in source["streams"].items()
                 },
             )
+            if table == "authorizations":
+                origin["postgresql"] = source_assets.verified_inputs(
+                    db,
+                    source["publications"]["authorizations"],
+                    source["streams"]["authorizations"],
+                )
+            origins["silver." + table] = origin
     settlement = origins["silver.settlements"]
     settlement["quality"] = quality_evidence(
         db, settlement["plan"], settlement["batches"]["settlements"]

@@ -171,6 +171,24 @@ def test_mature_week_only_and_censored_denominator():
     assert set(observed.source_id) == {"-6", "-5", "-4", "-3", "-2"}
 
 
+def test_stored_score_matches_source_and_decision_day():
+    from pe.axiz.pipelines.jobs.python.ml.cohort import observed_scores
+
+    first = date(2025, 11, 30)
+    second = first + timedelta(days=1)
+    third = second + timedelta(days=1)
+    rows = pd.DataFrame({"source_id": ["entity", "entity", "entity"], "t0": [first, second, third]})
+    predictions = [
+        ("entity", 0.1, "score1", 1, 17, first),
+        ("entity", 0.9, "score2", 1, 18, second),
+    ]
+    observed = observed_scores(rows, predictions)
+    assert observed.t0.tolist() == [first, second]
+    assert observed.prediction_score.tolist() == [0.1, 0.9]
+    with pytest.raises(ValueError, match="misma observación"):
+        observed_scores(rows, [*predictions, ("entity", 0.3, "other", 1, 18, second)])
+
+
 def test_healthy_degraded_and_insufficient_are_distinct():
     from pe.axiz.pipelines.jobs.python.ml.cohort import performance
     from pe.axiz.pipelines.jobs.python.ml.training import POLICY

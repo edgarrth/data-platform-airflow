@@ -105,6 +105,7 @@ class Lab:
             )
             ensure_preview_roles(conn, {})
             ensure_incident_roles(conn)
+            conn.execute("CREATE ROLE ingest NOLOGIN")
             verifier = conn.pgconn.encrypt_password(
                 (self.private / "initializer").read_bytes(), b"platform_init", b"scram-sha-256"
             )

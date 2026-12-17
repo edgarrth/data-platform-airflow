@@ -1,4 +1,4 @@
-"""Comparador Kafka→Kafka. La identidad del ensayo y los tópicos pertenecen al broker desechable."""
+"""Ensayo de lectura y escritura en Kafka. La identidad del ensayo y los tópicos pertenecen al broker desechable."""
 
 import json
 import sys

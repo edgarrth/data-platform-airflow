@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from pe.axiz.pipelines.jobs.python.bronze_paths import stream_key
 from pe.axiz.pipelines.jobs.python.streaming.signals import ROUTES, fragments
+from pe.axiz.pipelines.jobs.python.streaming.window_policy import WindowPolicy
 from psycopg.types.json import Jsonb
 
 from infrastructure.init.events import TOPICS
@@ -20,14 +21,6 @@ INPUTS = [
     topic for topic in TOPICS if topic.startswith(("cdc.", "payments.", "authorizations.", "risk."))
 ]
 HEARTBEAT = Path("/tmp/streaming.live")
-
-
-def expire(db, seconds):
-    db.execute(
-        """UPDATE control.stream_window SET closed_at=clock_timestamp(),reason='TIME'
-        WHERE closed_at IS NULL AND record_count>0 AND opened_at<=clock_timestamp()-make_interval(secs=>%s)""",
-        (seconds,),
-    )
 
 
 def announce(db, producer):
@@ -68,12 +61,12 @@ def announce(db, producer):
         )
 
 
-def commit(db, storage, generation, topic, records):
+def commit(db, storage, generation, topic, records, max_records):
     for chunk in fragments(records):
-        commit_fragment(db, storage, generation, topic, chunk)
+        commit_fragment(db, storage, generation, topic, chunk, max_records)
 
 
-def commit_fragment(db, storage, generation, topic, records):
+def commit_fragment(db, storage, generation, topic, records, max_records):
     raw = ("\n".join(records) + "\n").encode()
     digest = hashlib.sha256(raw).digest()
     key = stream_key(generation, topic, digest)
@@ -108,7 +101,8 @@ def commit_fragment(db, storage, generation, topic, records):
                     (window[0], topic, generation),
                 )
             identity, count, offsets = window
-            rows, missing = missing[: 50000 - count], missing[50000 - count :]
+            remaining = max(0, max_records - count)
+            rows, missing = missing[:remaining], missing[remaining:]
             with db.cursor().copy(
                 "COPY control.stream_delivery(generation,topic,partition_id,kafka_offset,window_id,manifest,digest,ordinal) FROM STDIN"
             ) as copy:
@@ -120,10 +114,11 @@ def commit_fragment(db, storage, generation, topic, records):
                         (generation, topic, partition, offset, identity, key, digest, ordinal)
                     )
             count += len(rows)
+            full = count >= max_records
             db.execute(
                 """UPDATE control.stream_window SET record_count=%s,offsets=%s,
                 closed_at=CASE WHEN %s THEN clock_timestamp() END,reason=CASE WHEN %s THEN 'VOLUME' END WHERE window_id=%s""",
-                (count, Jsonb(offsets), count == 50000, count == 50000, identity),
+                (count, Jsonb(offsets), full, full, identity),
             )
 
 
@@ -140,7 +135,7 @@ def main():
         raise ValueError("Formato JAAS incorrecto")
     generation = UUID(os.environ["EDEP_PROJECT_ID"])
     producer = Producer({**kafka("stream"), "enable.idempotence": True, "message.timeout.ms": 8000})
-    ttl = int(os.getenv("STREAM_WINDOW_SECONDS", "1800"))
+    policy = WindowPolicy.load()
     credentials = json.loads(secret("stream_storage"))
     catalog.STORAGE = "http://rustfs:9000"
     storage = catalog.storage(
@@ -150,8 +145,10 @@ def main():
             SessionToken=credentials["extra"]["session_token"],
         )
     )
+    print("spark-streaming dependencias lista", flush=True)
     spark = SparkSession.builder.appName("edep-bronze").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
+    print("spark-streaming sesion lista", flush=True)
 
     def batch(frame, _epoch):
         groups = defaultdict(list)
@@ -162,7 +159,7 @@ def main():
 
         def persist(db):
             for topic, records in groups.items():
-                commit(db, storage, generation, topic, records)
+                commit(db, storage, generation, topic, records, policy.records)
 
         stream_transaction(persist)
         HEARTBEAT.touch()
@@ -182,15 +179,17 @@ def main():
         "maxOffsetsPerTrigger": "5000",
     }
     source = spark.readStream.format("kafka").options(**options).load()
+    print("spark-streaming entrada-kafka lista", flush=True)
     query = (
         source.writeStream.foreachBatch(batch)
         .option("checkpointLocation", "/var/lib/spark/checkpoints/" + str(generation))
         .trigger(processingTime=os.getenv("STREAM_MICROBATCH_INTERVAL", "2 seconds"))
         .start()
     )
+    print("spark-streaming consulta lista", flush=True)
 
     def maintain(db):
-        expire(db, ttl)
+        policy.expire(db)
         db.execute(
             """INSERT INTO control.engine_heartbeat(engine,generation,details) VALUES ('spark',%s,%s)
                     ON CONFLICT(engine) DO UPDATE SET last_seen=clock_timestamp(),generation=excluded.generation,details=excluded.details""",

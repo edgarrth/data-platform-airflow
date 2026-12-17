@@ -110,7 +110,7 @@ rest-images: source-image
 smoke-rest: rest-images
 	$(WORKER_PYTHON) -m scripts.g0_rest
 
-.PHONY: smoke-settlements test-rest test-sftp test-quality
+.PHONY: smoke-settlements test-rest test-sftp test-quality test-data-protection demo-quality-six demo-secure-preview
 smoke-settlements: rest-images
 	$(WORKER_PYTHON) -m scripts.g0_settlements
 
@@ -123,6 +123,14 @@ test-sftp: rest-images
 test-quality: wheel
 	uv pip install --offline --no-deps --reinstall --python $(WORKER_PYTHON) $(foreach pkg,data_engineering pipelines simulators,$(WHEELS)/axiz_$(pkg)-0.1.0-py3-none-any.whl)
 	$(WORKER_PYTHON) -m pytest -q tests/integration/custody/quality.py tests/integration/custody/adjustments.py --junitxml=artifacts/reports/quality.xml
+
+test-data-protection: rest-images
+	PREVIEW_PYTHON="$(PREVIEW_PYTHON)" $(WORKER_PYTHON) -m pytest -q tests/security/tink_g0.py tests/integration/custody/scenarios.py tests/integration/custody/settlements.py tests/integration/custody/storage.py --junitxml=artifacts/reports/data-protection.xml
+
+demo-quality-six:
+	$(PYTHON) -m scripts.isolated_compose --mode "$(MODE)" --scale small --quality
+
+demo-secure-preview: demo-quality-six
 
 .PHONY: smoke-silver
 smoke-silver: rest-images
@@ -164,6 +172,7 @@ prepare-platform: wheel
 	uv pip install --python $(PLATFORM_PYTHON) --require-hashes --only-binary=:all: -r locks/requirements-platform.lock
 	uv pip install --offline --no-deps --reinstall --python $(PLATFORM_PYTHON) $(WHEELS)/axiz_data_engineering-0.1.0-py3-none-any.whl
 	uv pip install --require-hashes --no-deps --python $(PLATFORM_PYTHON) --target artifacts/watcher -r locks/requirements-watcher.lock
+	uv pip install --require-hashes --only-binary=:all: --no-deps --python $(PLATFORM_PYTHON) --target artifacts/airflow-deps -r locks/requirements-airflow.lock
 	mkdir -p artifacts/reports/startup
 	uv pip install --require-hashes --only-binary=:all: --python $(PLATFORM_PYTHON) --target artifacts/platform-deps -r locks/requirements-platform.lock
 	uv pip install --require-hashes --only-binary=:all: --python $(PLATFORM_PYTHON) --target artifacts/excel-deps -r locks/requirements-excel.lock
@@ -228,8 +237,12 @@ ready:
 
 .PHONY: test-models report-airflow
 test-models:
-	PYTHONPATH=artifacts/ml-deps:pipelines/src:simulators/src EDEP_ML=$(CURDIR)/ml OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(WORKER_PYTHON) -m pytest -q tests/integration/ml/metrics.py --junitxml=artifacts/reports/models.xml
+	PYTHONPATH=artifacts/ml-deps:pipelines/src:simulators/src EDEP_ML=$(CURDIR)/ml OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(WORKER_PYTHON) -m pytest -q tests/integration/ml/metrics.py tests/integration/ml/concept_drift.py --junitxml=artifacts/reports/models.xml
 	$(MAKE) smoke-ml ML_PYTHON=$(PLATFORM_PYTHON)
+
+.PHONY: test-ml-monitoring
+test-ml-monitoring:
+	PYTHONPATH=artifacts/ml-deps:pipelines/src:simulators/src EDEP_ML=$(CURDIR)/ml OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(WORKER_PYTHON) -m pytest -qs tests/integration/ml/monitoring.py --junitxml=artifacts/reports/ml-monitoring.xml
 
 report-airflow:
 	$(PLATFORM_PYTHON) -m scripts.implementation_report
@@ -293,11 +306,56 @@ test-broker-replay:
 	$(COMPOSE) exec -T spark-streaming python3 -B - < tests/integration/streaming/broker_replay.py
 
 test-streaming: status test-topics
-	$(COMPOSE) run --no-deps -T --rm -e PYTHONPATH=/opt/edep -v "$(CURDIR)/infrastructure/init/streaming.py:/opt/edep/infrastructure/init/streaming.py:ro" -v "$(CURDIR)/tests/integration/streaming/windows.py:/opt/tests/windows.py:ro" --entrypoint python platform-init -B /opt/tests/windows.py
+	$(COMPOSE) run --no-deps -T --rm -e PYTHONPATH=/opt/edep \
+		-v "$(CURDIR)/infrastructure/init/streaming.py:/opt/edep/infrastructure/init/streaming.py:ro" \
+		-v "$(CURDIR)/pipelines/config/processing_registry.yaml:/opt/edep/pipelines-config/processing_registry.yaml:ro" \
+		-v "$(CURDIR)/tests/integration/streaming/windows.py:/opt/tests/windows.py:ro" \
+		--entrypoint python platform-init -B /opt/tests/windows.py
 
-.PHONY: test-restore
+.PHONY: test-delivery
+test-delivery: wheel
+	PYTHONPATH=pipelines/src:simulators/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/custody/delivery.py tests/integration/custody/delivery_queue.py --junitxml=artifacts/reports/delivery.xml
+
+.PHONY: test-restore test-coordinated-backup backup restore verify-backup resume-backup
 test-restore:
 	$(PYTHON) -m scripts.restore_drill
+
+test-coordinated-backup:
+	$(PYTHON) -m scripts.isolated_compose --mode compose --coordinated-backup
+
+backup:
+	$(PYTHON) -m scripts.volume_backup backup --mode "$(MODE)" --path "$(BACKUP_DIR)" $(if $(filter 1,$(QUIESCE)),--quiesce)
+
+restore:
+	$(PYTHON) -m scripts.volume_backup restore --path "$(BACKUP_DIR)" --project "$(RESTORE_PROJECT)"
+
+verify-backup:
+	$(PYTHON) -m scripts.volume_backup verify --path "$(BACKUP_DIR)"
+
+resume-backup:
+	$(PYTHON) -m scripts.volume_backup resume --project "$(or $(COMPOSE_PROJECT_NAME),edep)"
+
+.PHONY: test-financial-recovery
+test-financial-recovery:
+	PYTHONPATH=pipelines/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/financial/reconciliation.py --junitxml=artifacts/reports/financial-recovery.xml
+
+.PHONY: test-semantic-activation
+test-semantic-activation:
+	PYTHONPATH=artifacts/semantic-deps:pipelines/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/semantic/activation.py --junitxml=artifacts/reports/semantic-activation.xml
+
+.PHONY: test-alert-delivery test-operations-report
+test-alert-delivery:
+	PYTHONPATH=$(SDK)/src:pipelines/src:simulators/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/operations/alert_delivery.py --junitxml=artifacts/reports/alert-delivery.xml
+
+test-operations-report:
+	PYTHONPATH=$(SDK)/src:pipelines/src:simulators/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/operations/snapshots.py --junitxml=artifacts/reports/operations-report.xml
+
+.PHONY: mesh-status alert-status
+mesh-status:
+	$(PLATFORM_PYTHON) -m scripts.operations_status
+
+alert-status:
+	$(PLATFORM_PYTHON) -m scripts.operations_status --alert "$(ALERT_ID)"
 
 test-ingestion: test-source test-master-commit test-rest test-sftp test-quality
 
@@ -319,15 +377,18 @@ validate-mode: check preflight
 	$(PLATFORM_PYTHON) -m scripts.runtime_mode --mode $(MODE)
 	$(MAKE) test-graph report-airflow test-observability test-interfaces test-semantic-live report-g0
 
-.PHONY: demo-governance test-governance test-catalog
+.PHONY: demo-governance test-governance test-catalog test-metadata-access
 test-catalog:
 	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m scripts.catalog_coverage
 
 test-governance: test-graph test-catalog
 	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m scripts.governance
 
+test-metadata-access:
+	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m scripts.metadata_access
+
 demo-governance: test-governance
-	@cat .validation/implementacion-v2.13/gobierno.md
+	@cat artifacts/reports/gobierno.md
 
 .PHONY: candidate
 candidate: contracts
@@ -336,6 +397,13 @@ candidate: contracts
 .PHONY: verify-candidate
 verify-candidate: wheel
 	$(PYTHON) -m scripts.verify_candidate
+
+.PHONY: sbom demo-mesh
+sbom:
+	$(PYTHON) -m scripts.sbom --output artifacts/release/bom.json
+
+demo-mesh: candidate bootstrap
+	$(PYTHON) -m scripts.isolated_compose --mode "$(MODE)" --scale "$(SCALE)" --mesh --quality
 
 .PHONY: report-release
 report-release:
@@ -397,8 +465,8 @@ report-models:
 
 .PHONY: validate-all
 validate-all: candidate wheel
-	$(PYTHON) -m scripts.validate_all
+	$(PYTHON) -m scripts.validate_all --scale "$(SCALE)"
 
 .PHONY: release
 release: candidate wheel
-	$(PYTHON) -m scripts.validate_all --release
+	$(PYTHON) -m scripts.validate_all --scale "$(SCALE)" --release

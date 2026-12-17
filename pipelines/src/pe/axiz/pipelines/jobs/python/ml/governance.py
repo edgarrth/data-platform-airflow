@@ -4,8 +4,8 @@ from contextlib import closing
 
 from ..governance.bindings import publish, verify_contract
 from ..governance.catalog import Catalog
-from ..governance.fields import FACTS, SILVER
-from ..governance.inventory import BASE, metadata
+from ..governance.fields import FACTS, OUTCOME_TABLES, RISK_MARTS, SILVER
+from ..governance.inventory import BASE, column, metadata
 from ..governance.lineage import reconcile
 from ..governance.ownership import team_name
 from . import cards
@@ -22,29 +22,26 @@ def certify_history(db, parents, data):
     history = {**read(db, parents["P09"]), **read(db, parents["P27"])}
     entries = {
         **{"silver." + name: history[k] for k, name in SILVER.items()},
+        **{"silver." + name: history[name] for name, _ in OUTCOME_TABLES.values()},
         **{"gold." + name: data[k] for k, name in FACTS.items()},
+        **{"gold." + name: data[name] for _, name in OUTCOME_TABLES.values()},
+        **{"gold." + name: data[name] for name in RISK_MARTS.values()},
     }
     # Evita atribuir al catálogo un snapshot o esquema ajeno al corte materializado.
+    schema = {}
     for key, columns in metadata({k: v["snapshot"] for k, v in entries.items()}):
-        if [(c["name"], c["type"]) for c in columns] != [
-            (c["name"], c["type"]) for c in entries[key]["columns"]
+        if [(c["name"], c["type"].replace(" ", "")) for c in columns] != [
+            (c["name"], {"bigint": "long"}.get(c["type"], c["type"]))
+            for c in entries[key]["columns"]
         ]:
             raise ValueError("Esquema de riesgo divergente " + key)
+        schema[key] = list(map(column, columns))
     refs = {}
     assets = {}
     with closing(Catalog()) as catalog:
         for key, entry in entries.items():
             layer, name = key.split(".")
-            fields = [
-                dict(
-                    name=c["name"],
-                    dataType={"int": "INT", "string": "STRING", "double": "DOUBLE", "date": "DATE"}[
-                        c["type"]
-                    ],
-                    dataTypeDisplay=c["type"],
-                )
-                for c in entry["columns"]
-            ]
+            fields = schema[key]
             desc = f"Historia sintética de riesgo. Snapshot {entry['snapshot']}. Filas {entry['count']}. Sólo para evaluación en laboratorio."
             item = publish(
                 catalog,
@@ -69,9 +66,18 @@ def certify_history(db, parents, data):
             verify_contract(item, doc)
             assets[key] = item
             if layer == "gold":
-                family = next(k for k, v in FACTS.items() if v == name)
-                refs[family] = dict(table=item["id"], contract=doc["id"])
-                reconcile(catalog, assets["silver." + SILVER[family]], item, write=True)
+                refs[next((k for k, v in FACTS.items() if v == name), name)] = dict(
+                    table=item["id"], contract=doc["id"]
+                )
+        for family, fact in FACTS.items():
+            reconcile(
+                catalog, assets["silver." + SILVER[family]], assets["gold." + fact], write=True
+            )
+            reconcile(
+                catalog, assets["gold." + fact], assets["gold." + RISK_MARTS[family]], write=True
+            )
+        for silver, gold in OUTCOME_TABLES.values():
+            reconcile(catalog, assets["silver." + silver], assets["gold." + gold], write=True)
     return refs
 
 

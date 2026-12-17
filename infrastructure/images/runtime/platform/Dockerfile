@@ -8,6 +8,8 @@ COPY infrastructure/init/ infrastructure/init/
 COPY infrastructure/config/cdc/ infrastructure/config/cdc/
 COPY infrastructure/config/grafana/dashboards/ infrastructure/config/grafana/dashboards/
 COPY scripts/approve_model.py scripts/approve_model.py
+COPY scripts/approve_prediction.py scripts/approve_prediction.py
+COPY scripts/authorize_delivery.py scripts/authorize_delivery.py
 COPY scripts/lakehouse/catalog.py scripts/lakehouse/catalog.py
 USER 1000:1000
 ENTRYPOINT ["python", "-Bu", "-m"]

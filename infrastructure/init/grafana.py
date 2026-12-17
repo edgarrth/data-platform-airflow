@@ -57,7 +57,10 @@ def setup():
                 body = existing["dashboard"]
                 config = {k: v for k, v in body.items() if k not in {"id", "version"}}
                 checksum = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
-                if checksum == previous.get(file.stem) and body["version"] == 1:
+                originals = previous.get(file.stem, [])
+                if isinstance(originals, str):
+                    originals = [originals]
+                if checksum in originals and body["version"] == 1:
                     updated = dict(
                         json.loads(file.read_text()), id=body["id"], version=body["version"]
                     )

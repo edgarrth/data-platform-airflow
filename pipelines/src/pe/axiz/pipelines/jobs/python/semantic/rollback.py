@@ -3,7 +3,7 @@
 from uuid import UUID, uuid5
 
 from ..processing.plans import digest
-from .model import MODEL_VERSION, VIEWS
+from .model import MODEL_VERSION, RISK_VIEWS, VIEWS, views_for
 from .release import ddl, lock
 
 
@@ -46,12 +46,12 @@ def historical(db, expected, target):
         or body["snapshot_ids"] != snapshots
         or body["model_version"] != MODEL_VERSION
         or checksum != digest(snapshots)
-        or schema != ddl(db)
+        or schema != ddl(db, include_risk=views_for(snapshots) != VIEWS)
         or contract != digest(VIEWS)
         or schema.hex() != body["ddl_sha256"]
         or contract.hex() != body["contract_sha256"]
-        or set(tests) != set(VIEWS)
-        or set(refs) != set(VIEWS)
+        or set(tests) != set(views_for(snapshots))
+        or set(refs) != set(tests)
         or str(
             uuid5(
                 UUID(gold),
@@ -82,8 +82,8 @@ def rollback(db, conf, run, active_refs):
         if current != (expected,):
             raise ValueError("STALE_RELEASE")
         tests, refs, counts = historical(db, expected, target)
-        if set(active_refs) != set(VIEWS) or any(
-            refs[v]["source"] != active_refs[v]["source"] for v in VIEWS
+        if not set(VIEWS) <= active_refs.keys() or any(
+            refs[v]["source"] != active_refs[v]["source"] for v in refs.keys() & active_refs.keys()
         ):
             raise ValueError("Linaje incompatible")
         db.execute(
@@ -98,12 +98,16 @@ def rollback(db, conf, run, active_refs):
             "UPDATE ops.semantic_manifest SET acknowledged_at=NULL WHERE semantic_release_id=%s",
             (target,),
         )
-        for name, (dataset, _) in VIEWS.items():
+        for name, (dataset, _) in views_for(counts).items():
             rows = db.execute(f"SELECT count(*) FROM semantic.{name}").fetchone()[0]
             if (
                 not rows
                 or rows != tests[name]
-                or (name != "merchant_directory" and rows != counts[dataset])
+                or (
+                    name not in RISK_VIEWS
+                    and name != "merchant_directory"
+                    and rows != counts[dataset]
+                )
             ):
                 raise ValueError("Falta una proyección histórica " + name)
     return target

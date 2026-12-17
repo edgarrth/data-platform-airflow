@@ -6,9 +6,10 @@ from contextlib import closing
 from ..governance.bindings import publish as publish_table
 from ..governance.bindings import verify_contract, verify_table
 from ..governance.catalog import Catalog
+from ..governance.fields import RISK_EVALUATION_MART
 from ..governance.inventory import BASE
 from ..governance.lineage import reconcile
-from .model import VIEWS
+from .model import RISK_VIEWS, VIEWS, views_for
 
 PREFIX = "edep_pg.warehouse."
 
@@ -26,11 +27,22 @@ def columns(fields):
         yield field
 
 
-def inspect(key, *, active=False, publish=False):
+def release_views(db, key):
+    row = db.execute(
+        "SELECT body->'snapshot_ids' FROM ops.semantic_manifest WHERE semantic_release_id=%s",
+        (key,),
+    ).fetchone()
+    if not row:
+        raise ValueError("Falta el manifiesto semántico")
+    return views_for(row[0]), RISK_EVALUATION_MART in row[0]
+
+
+def inspect(key, *, active=False, publish=False, selection=None):
     results = {}
     schema = "semantic" if active else "semantic_candidate"
+    views, model_metrics = (VIEWS, False) if selection is None else selection
     with closing(Catalog()) as c:
-        for name, (src, fields) in VIEWS.items():
+        for name, (src, fields) in views.items():
             fqn = PREFIX + schema + "." + name
             cols = list(columns(fields))
             desc = f"Vista de pagos sintéticos. Origen Gold {src}. Versión semántica {key}. Los importes requieren moneda. Recalcular tasas sobre sus componentes."
@@ -72,6 +84,10 @@ def inspect(key, *, active=False, publish=False):
             source = c.entity("tables", BASE + "gold." + src)
             reconcile(c, source, item, write=publish)
             results[name] = dict(table=item["id"], contract=doc["id"], source=source["id"])
+            if model_metrics and name in RISK_VIEWS:
+                metrics = c.entity("tables", BASE + "gold." + RISK_EVALUATION_MART)
+                reconcile(c, metrics, item, write=publish)
+                results[name]["model_source"] = metrics["id"]
     return results
 
 
@@ -81,7 +97,7 @@ def acknowledge(db, key):
         (key,),
     ).fetchone():
         raise ValueError("STALE_RELEASE")
-    inspect(key, active=True, publish=True)
+    inspect(key, active=True, publish=True, selection=release_views(db, key))
     confirmed = db.execute(
         """UPDATE ops.semantic_manifest SET acknowledged_at=coalesce(acknowledged_at,clock_timestamp())
       WHERE semantic_release_id=%s AND published_at IS NOT NULL

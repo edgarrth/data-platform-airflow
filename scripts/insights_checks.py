@@ -8,15 +8,23 @@ def inspect():
     from pe.axiz.pipelines.jobs.python.governance import insights
     from pe.axiz.pipelines.jobs.python.governance.bindings import RISK, TABLE_TERMS
     from pe.axiz.pipelines.jobs.python.governance.catalog import Catalog
+    from pe.axiz.pipelines.jobs.python.governance.fields import RISK_EVALUATION_MART, RISK_MARTS
     from pe.axiz.pipelines.jobs.python.governance.inventory import BASE, cuts
-    from pe.axiz.pipelines.jobs.python.semantic.model import VIEWS
+    from pe.axiz.pipelines.jobs.python.semantic.model import RISK_VIEWS, VIEWS
     from pe.axiz.pipelines.jobs.spark.runtime import control
 
-    expected = set(TABLE_TERMS) - RISK - set(VIEWS)
+    risk_tables = RISK | set(RISK_MARTS.values()) | {RISK_EVALUATION_MART}
+    expected = TABLE_TERMS.keys() - risk_tables - VIEWS.keys() - RISK_VIEWS.keys()
+
+    def financial_cut(db):
+        return {
+            key: snap for key, snap in cuts(db).items() if key.split(".", 1)[1] not in risk_tables
+        }
+
     with control() as db, closing(Catalog()) as client:
         db.execute("SET default_transaction_read_only=on")
-        versions = cuts(db)
-        if {k.split(".")[1] for k in versions} != expected:
+        versions = financial_cut(db)
+        if {k.split(".", 1)[1] for k in versions} != expected:
             raise ValueError("Corte financiero distinto del inventario")
         app = client.entity("apps", insights.APP)
         modules = app["appConfiguration"]["moduleConfiguration"]
@@ -48,7 +56,7 @@ def inspect():
                     described=bool(item.get("description")),
                 )
             )
-        if versions != cuts(db):
+        if versions != financial_cut(db):
             raise ValueError("Versión de G04 sustituida")
         return dict(
             assets=assets,

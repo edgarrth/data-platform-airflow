@@ -1,0 +1,6 @@
+services:
+  sftp:
+    secrets: [collector, depositor, exporter]
+secrets:
+  exporter:
+    file: ${SFTP_PRIVATE:?}/exporter.pub

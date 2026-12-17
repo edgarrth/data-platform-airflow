@@ -7,10 +7,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from scripts.acceptance import load_matrix
+from scripts.acceptance import MATRIX, load_matrix
 from scripts.candidate import MAIL, PRIVATE, sha
+from scripts.evidence import ROOT
 from scripts.preflight import resources
 from scripts.qualification import MODES, checksum, verify
+from scripts.sbom import document as software_inventory
 from scripts.verify_candidate import unpack
 
 
@@ -29,6 +31,19 @@ def qualified(folder, candidate):
             raise ValueError("La evidencia dejó de ser válida para " + case)
 
 
+def include_receipt(files, folder, mode, case, candidate):
+    if verify(folder, case, mode, candidate)[0] != "PASS":
+        raise ValueError("Falta evidencia válida para " + case)
+    path = folder / mode / (case + ".json")
+    data = path.read_bytes()
+    for name, digest in json.loads(data)["evidence"].items():
+        proof = (path.parent / name).read_bytes()
+        if sha(proof) != digest:
+            raise ValueError("La evidencia cambió durante el empaquetado de " + case)
+        files[f"evidence/{mode}/{name}"] = proof
+    files[f"evidence/{mode}/{path.name}"] = data
+
+
 def publish(folder, path, candidate, elapsed):
     qualified(folder, candidate)
     target = path.with_name(path.name.removesuffix("-candidate.zip") + ".zip")
@@ -39,21 +54,25 @@ def publish(folder, path, candidate, elapsed):
             raise ValueError("El candidato cambió después de la aceptación")
         manifest = json.loads((source / "MANIFEST.json").read_bytes())
         files = {name: (source / name).read_bytes() for name in manifest["sha256"]}
+        files["evidence/bom.json"] = json.dumps(
+            software_inventory(source, candidate), indent=2
+        ).encode()
         for name in ["acceptance.xml", "acceptance.json"]:
-            files["evidence/" + name] = (folder / "results" / name).read_bytes()
+            files["evidence/results/" + name] = (folder / "results" / name).read_bytes()
         scales = {}
         for mode in MODES:
             scales[mode] = []
             for scale in ("tiny", "small"):
-                name = "workload-" + scale + ".json"
-                proof = folder / mode / name
+                proof = folder / mode / "workloads" / scale / "startup.json"
                 detail = json.loads(proof.read_bytes())
                 if (
-                    verify(folder, "workload-" + scale, mode, candidate)[0] != "PASS"
-                    or detail.get("scale") != scale
+                    detail.get("scale") != scale
+                    or detail.get("candidate") != candidate
+                    or detail.get("scope") != f"isolated-{mode}-startup"
                 ):
                     raise ValueError("Falta evidencia de escala " + scale)
                 scales[mode].append(scale)
+                include_receipt(files, folder, mode, "workload-" + scale, candidate)
             startup = json.loads((folder / mode / "runtime/startup.json").read_bytes())
             if (
                 startup["status"] != "PASS"
@@ -63,9 +82,7 @@ def publish(folder, path, candidate, elapsed):
                 raise ValueError("Ensayo de modalidad incompleto")
             files[f"evidence/{mode}/startup.json"] = json.dumps(startup, indent=2).encode()
             for spec in load_matrix():
-                name = spec["id"] + ".json"
-                row = json.loads((folder / mode / name).read_bytes())
-                files[f"evidence/{mode}/index/{name}"] = json.dumps(row, indent=2).encode()
+                include_receipt(files, folder, mode, spec["id"], candidate)
         files["evidence/environment.json"] = json.dumps(
             dict(
                 date=datetime.now(UTC).isoformat(),
@@ -89,7 +106,7 @@ def publish(folder, path, candidate, elapsed):
                 status="RELEASE",
                 candidate=candidate,
                 design=manifest["design"],
-                original_design_sha256=manifest["original_design_sha256"],
+                acceptance_matrix_sha256=hashes[MATRIX.relative_to(ROOT).as_posix()],
                 sha256=hashes,
             ),
             indent=2,
@@ -108,6 +125,14 @@ def publish(folder, path, candidate, elapsed):
             bundle.extractall(work / "verify")
         if any((work / "verify" / name).read_bytes() != body for name, body in files.items()):
             raise ValueError("Extracción final divergente")
+        evidence = work / "verify/evidence"
+        qualified(evidence, candidate)
+        if any(
+            verify(evidence, "workload-" + scale, mode, candidate)[0] != "PASS"
+            for mode in MODES
+            for scale in scales[mode]
+        ):
+            raise ValueError("Evidencia de escalas inválida en el paquete final")
         digest = checksum(staged)
         sidecar = staged.with_suffix(".zip.sha256")
         sidecar.write_text(f"{digest}  {target.name}\n")

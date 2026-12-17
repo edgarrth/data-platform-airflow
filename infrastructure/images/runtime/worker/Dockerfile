@@ -22,6 +22,7 @@ RUN test -x /opt/flink/bin/flink && test -r /opt/flink/conf/config.yaml \
     && /opt/flink/bin/flink --version
 COPY --link artifacts/jars/iceberg-spark-runtime-4.1_2.13-1.12.0.jar /opt/edep/iceberg-spark.jar
 COPY --link artifacts/jars/iceberg-aws-bundle-1.12.0.jar /opt/edep/iceberg-aws.jar
+COPY --link artifacts/jars/openlineage-spark_2.13-1.55.0.jar artifacts/jars/kafka-clients-3.9.1.jar /opt/edep/lineage/
 COPY pipelines/jobs/spark/driver.py /opt/edep/jobs/spark/driver.py
 COPY pipelines/quality/ /opt/edep/quality/
 COPY --link artifacts/duckdb-deps/ /home/airflow/.local/lib/python3.12/site-packages/

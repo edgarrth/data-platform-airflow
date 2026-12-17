@@ -37,22 +37,25 @@ def render(db, name):
             ]
         )
     events = []
-    for event, payload, status, result in db.execute(
-        """SELECT o.event_id,o.payload,o.status,e.result FROM control.metadata_outbox o
+    for event, payload, status, revision, parent, result in db.execute(
+        """SELECT o.event_id,o.payload,o.status,e.revision,e.previous_revision,e.result
+         FROM control.metadata_outbox o
          LEFT JOIN ml_control.evaluation e ON e.candidate_id::text=o.payload->>'candidate_id'
           AND e.process=o.payload->>'process' AND e.as_of=(o.payload->>'as_of')::timestamptz
-          AND e.model_id=o.entity_key
-         WHERE o.event_type='ML_EVALUATION' AND o.entity_key=%s ORDER BY e.as_of,e.process,o.event_id""",
+          AND e.model_id=o.entity_key AND e.revision=coalesce((o.payload->>'evaluation_revision')::bigint,1)
+         WHERE o.event_type='ML_EVALUATION' AND o.entity_key=%s ORDER BY e.as_of,e.process,e.candidate_id,e.revision,o.event_id""",
         (name,),
     ):
         if (
             not result
             or digest(result).hex() != payload["result_sha256"]
             or result["state"] != payload["state"]
+            or parent != payload.get("previous_evaluation_revision")
         ):
             raise ValueError("Evento de seguimiento sin respaldo")
         docs.append(
-            f"- {payload['as_of']} {payload['process']} {payload['candidate_id']} {payload['state']} ({payload['result_sha256']})"
+            f"- {payload['as_of']} {payload['process']} {payload['candidate_id']} "
+            f"revisión {revision}, {payload['state']} ({payload['result_sha256']})"
         )
         if status == "PENDING":
             events.append(event)

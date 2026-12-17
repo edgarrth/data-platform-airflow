@@ -27,18 +27,26 @@ GOLD = Asset("gold.candidate.validated")
     catchup=False,
     default_args=DEFAULTS,
     tags=tags("P15"),
+    access_control={
+        "FinancialRecovery": {
+            "DAGs": {"can_read", "can_edit"},
+            "DAG Runs": {"can_read", "can_create"},
+        }
+    },
 )
 def financial():
     @task
     def check_matching_windows():
+        from airflow.sdk import get_current_context
         from airflow.sdk.exceptions import AirflowSkipException
         from pe.axiz.pipelines.jobs.python.ingestion.connections import db
-        from pe.axiz.pipelines.jobs.python.processing.financial import matching
+        from pe.axiz.pipelines.jobs.python.processing.financial import ready_cut
 
+        run = get_current_context()["dag_run"]
         with db() as conn:
-            cut = matching(conn)
+            cut = ready_cut(conn, run.conf or {})
         if not cut:
-            raise AirflowSkipException("Cortes incompletos")
+            raise AirflowSkipException("Sin un corte vigente pendiente de conciliación")
         return cut
 
     @task_group
@@ -71,14 +79,28 @@ def financial():
             return save(conn, cut, report)
 
     @task(outlets=[PASSED])
-    def publish_reconciliation(key):
+    def publish_reconciliation(cut, key):
         from airflow.sdk import get_current_context
+        from airflow.sdk.exceptions import AirflowSkipException
+        from pe.axiz.pipelines.jobs.python.ingestion.connections import db
+        from pe.axiz.pipelines.jobs.python.processing.financial import can_publish
 
+        with db() as conn:
+            if not can_publish(conn, cut, key):
+                raise AirflowSkipException("Sin conciliación aprobada y pendiente para el corte")
         get_current_context()["outlet_events"][PASSED].extra = {"reconciliation_id": key}
         return key
 
+    @task
+    def confirm_publication(key):
+        from pe.axiz.pipelines.jobs.python.ingestion.connections import db
+        from pe.axiz.pipelines.jobs.python.processing.financial import confirm_publication
+
+        with db() as conn:
+            confirm_publication(conn, key)
+
     cut = check_matching_windows()
-    publish_reconciliation(quality_gate(cut, check(cut)))
+    confirm_publication(publish_reconciliation(cut, quality_gate(cut, check(cut))))
 
 
 @dag(
@@ -123,11 +145,20 @@ def gold():
 
         with db() as conn:
             row = conn.execute(
-                """SELECT snapshots,counts,verification FROM control.gold_candidate
+                """SELECT snapshots,counts,verification,silver FROM control.gold_candidate
                 WHERE release_id=%s AND built_at IS NOT NULL""",
                 (key,),
             ).fetchone()
-        if not row or len(row[0]) != 12 or row[0].keys() != row[1].keys() or not row[2]["passed"]:
+        if not row:
+            raise ValueError("Candidato incompleto")
+        snapshots, counts, verification, inputs = row
+        history = inputs.get("risk_history", {}).get("marts", {})
+        expected = 12 + len(history) + int("risk_evaluation" in inputs)
+        if (
+            len(snapshots) != expected
+            or snapshots.keys() != counts.keys()
+            or not verification["passed"]
+        ):
             raise ValueError("Candidato incompleto")
         return key
 

@@ -99,7 +99,7 @@ def history(row):
     )
 
 
-def register(conn, route, path, day, attributes, *, revision=None):
+def register(conn, route, path, day, attributes, *, revision=None, rehash_owner=None):
     """Serializa el avance de una ruta. Un cambio invalida también un claim en curso."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (SOURCE + path,))
@@ -112,7 +112,15 @@ def register(conn, route, path, day, attributes, *, revision=None):
         ).fetchone()
         now = cur.execute("SELECT clock_timestamp() AS observed").fetchone()["observed"]
         if revision is not None and (not row or str(row["candidate_id"]) != revision):
-            return
+            return False
+        if rehash_owner is not None and (
+            revision is None
+            or row["claim_owner"] != rehash_owner
+            or row["lease_until"] is None
+            or row["lease_until"] <= now
+            or row["status"] not in ("RAW_COMMITTED", "DUPLICATE")
+        ):
+            return False
         if not row or history(row).attributes != attributes or revision:
             if row:
                 cur.execute(
@@ -149,7 +157,7 @@ def register(conn, route, path, day, attributes, *, revision=None):
                     now + timedelta(seconds=route.timeout),
                 ),
             )
-            return
+            return True
         if row["status"] in ("RAW_COMMITTED", "DUPLICATE", "QUARANTINED"):
             return
         if row["status"] == "CLAIMED" and row["lease_until"] > now:
@@ -218,16 +226,17 @@ def pending_signals(conn, *, reserve=False, dataset="settlements"):
         return len(rows)
 
 
-def candidates(conn, *, scheduled: bool, dataset="settlements"):
+def candidates(conn, *, scheduled: bool, dataset="settlements", path=None):
     return [
         str(row[0])
         for row in conn.execute(
             """
         SELECT candidate_id FROM control.sftp_observation WHERE current_generation AND source_id=%s
-            AND status='STABLE_CANDIDATE' AND dataset_id=%s AND route_policy<>%s
+            AND status='STABLE_CANDIDATE' AND dataset_id=%s
+            AND (route_policy<>%s OR %s::text IS NOT NULL) AND (%s::text IS NULL OR remote_path=%s)
         ORDER BY last_changed_at,candidate_id LIMIT 32
     """,
-            (SOURCE, dataset, "event" if scheduled else "scheduled"),
+            (SOURCE, dataset, "event" if scheduled else "scheduled", path, path, path),
         ).fetchall()
     ]
 

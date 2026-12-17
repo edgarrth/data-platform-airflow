@@ -10,6 +10,20 @@ SILVER = {
     "merchant": "merchant_obligation_history",
     "fraud": "fraud_case_history",
 }
+OUTCOME_TABLES = {
+    "credit": ("credit_installment_history", "fct_credit_repayment"),
+    "merchant": ("merchant_loss_history", "fct_merchant_loss"),
+}
+RISK_MARTS = {family: f"mart_{family}_risk_history" for family in FACTS}
+RISK_EVALUATION_MART = "mart_risk_model_metrics"
+RISK_EVALUATION_COLUMNS = (
+    "source_id model_id candidate_id evaluation_revision label_release_id as_of "
+    "channel week_start week_end state observations mature_observations adverse_outcomes horizon_days "
+    "observed_adverse_rate scored_exposure probability_weighted_exposure weighted_probability "
+    "synthetic_lgd expected_loss fraud_amount_detected fraud_amount_missed fpr"
+)
+OUTCOME_COLUMNS = "source_id family entity_id merchant_id customer_id t0 outcome_status label_available_at event_date days_past_due"
+RISK_MART_COLUMNS = "source_id cohort_date as_of horizon_days observations mature_observations adverse_outcomes exposure exposure_at_risk"
 
 
 HISTORY_COLUMNS = "source_id family entity_id merchant_id customer_id t0 observed_at available_at exposure activity ratio anomaly audit_group outcome_status label_available_at event_date days_past_due"
@@ -51,4 +65,24 @@ COLUMNS.update(
 )
 COLUMNS.update({name: HISTORY_COLUMNS for name in SILVER.values()})
 COLUMNS.update({name: HISTORY_COLUMNS + " label" for name in FACTS.values()})
+COLUMNS.update({silver: OUTCOME_COLUMNS for silver, _ in OUTCOME_TABLES.values()})
+COLUMNS.update({fact: OUTCOME_COLUMNS + " label" for _, fact in OUTCOME_TABLES.values()})
+COLUMNS.update({mart: RISK_MART_COLUMNS for mart in RISK_MARTS.values()})
+for table in (SILVER["merchant"], FACTS["merchant"], RISK_MARTS["merchant"]):
+    COLUMNS[table] += " merchant_category"
+COLUMNS[RISK_EVALUATION_MART] = RISK_EVALUATION_COLUMNS
+COLUMNS.update(
+    {
+        family + "_risk_metrics": (
+            "cohort_date as_of horizon_days observations mature_observations adverse_outcomes "
+            "observed_adverse_rate exposure exposure_at_risk cohort_end model_version inference_channel "
+            "evaluation_revision label_release_id state weighted_probability synthetic_lgd expected_loss "
+            "fraud_amount_detected fraud_amount_missed fpr"
+        )
+        for family in FACTS
+    }
+)
+COLUMNS["merchant_risk_metrics"] += " merchant_category"
 RISK_EDGES = [("silver." + SILVER[k], "gold." + v) for k, v in FACTS.items()]
+RISK_EDGES.extend(("silver." + silver, "gold." + fact) for silver, fact in OUTCOME_TABLES.values())
+RISK_MART_EDGES = [("gold." + fact, "gold." + RISK_MARTS[family]) for family, fact in FACTS.items()]

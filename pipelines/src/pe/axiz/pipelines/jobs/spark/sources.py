@@ -7,8 +7,6 @@ from collections import defaultdict
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
-from ..python.bronze_paths import check_manifest
-from ..python.ingestion import polling
 from ..python.processing.conformance import (
     Rejection,
     business,
@@ -117,22 +115,3 @@ def references(db, s3, inputs):
                             continue
                     values[table][key] = row
     return values
-
-
-def polling_rows(s3, inputs, dataset):
-    for publication in inputs["publications"][dataset]:
-        doc = json.loads(read(s3, publication))
-        key = publication["uri"].removeprefix("s3://bronze/")
-        check_manifest(doc["window"], key)
-        if doc["window"]["dataset"] != dataset or doc["window"]["batch_id"] != publication["batch"]:
-            raise ValueError("Documento de otro lote")
-        for index, page in enumerate(doc["tables"][dataset]["pages"]):
-            if page["key"] != key.removesuffix("manifest.json") + f"{dataset}/{index:08}.raw":
-                raise ValueError("Página ajena al manifiesto")
-            raw = polling.read(s3, page)
-            if dataset == "authorizations":
-                yield from json.loads(raw)
-            else:
-                from bson import decode_all
-
-                yield from decode_all(raw)

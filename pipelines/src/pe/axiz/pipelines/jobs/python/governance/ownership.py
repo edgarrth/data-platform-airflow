@@ -19,6 +19,7 @@ DOMAINS = {
     "Risk.CreditRisk": ("finance_data", "Exposición e incumplimiento crediticio."),
 }
 PRODUCTS = {
+    "RiskModelPerformance": ("Risk", "Indicadores de cohortes evaluadas por versión y canal."),
     "PaymentReferenceData": (
         "ReferenceData",
         "Calendario, monedas y tipos de cambio del laboratorio.",
@@ -39,14 +40,15 @@ PRODUCTS = {
     ),
 }
 ASSETS = {
+    "Risk": "mart_risk_model_metrics",
     "PagosEDEP": "customer_history customers profiles cards payments authorizations fct_payments fct_authorizations dim_customer mart_daily_payment_metrics daily_payment_metrics payment_activity authorization_activity",
     "Merchants": "merchant_history merchants terminals dim_merchant mart_merchant_metrics merchant_performance merchant_directory",
     "Settlement": "settlements fct_settlements mart_reconciliation settlement_reconciliation",
     "ReferenceData": "dim_date dim_currency fx_rates entity_key_map",
     "Risk.Disputes": "disputes fct_disputes mart_risk_disputes dispute_metrics",
-    "Risk.FraudRisk": "fraud_case_history fct_fraud_outcome",
-    "Risk.MerchantRisk": "merchant_obligation_history fct_merchant_obligation",
-    "Risk.CreditRisk": "credit_account_history fct_credit_exposure",
+    "Risk.FraudRisk": "fraud_case_history fct_fraud_outcome mart_fraud_risk_history fraud_risk_metrics",
+    "Risk.MerchantRisk": "merchant_obligation_history merchant_loss_history fct_merchant_obligation fct_merchant_loss mart_merchant_risk_history merchant_risk_metrics",
+    "Risk.CreditRisk": "credit_account_history credit_installment_history fct_credit_exposure fct_credit_repayment mart_credit_risk_history credit_risk_metrics",
 }
 DOMAIN_BY_TABLE = {name: domain for domain, names in ASSETS.items() for name in names.split()}
 

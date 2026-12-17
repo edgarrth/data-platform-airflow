@@ -1,0 +1,10 @@
+version: 1
+defaults:
+  enabled: true
+  events: [DAG_FAILED, RUN_LATE, TASK_FAILED, EXPECTED_RUN_MISSING, INPUT_OVERDUE]
+  severity: ERROR
+  expected_finish_minutes: 30
+  input_grace_minutes: 30
+rules:
+  - mesh: mesh_gold
+    severity: CRITICAL

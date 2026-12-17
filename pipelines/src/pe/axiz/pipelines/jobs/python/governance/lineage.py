@@ -1,7 +1,7 @@
 """Correspondencias lógicas de facts.py, settlements_silver.py, gold.py y vistas V0006."""
 
-from ..semantic.model import VIEWS
-from .fields import RISK_EDGES
+from ..semantic.model import RISK_VIEWS, VIEWS
+from .fields import RISK_EDGES, RISK_EVALUATION_MART, RISK_MART_EDGES
 
 
 def same(names):
@@ -131,6 +131,22 @@ SEMANTIC_INPUTS = {
 
 
 def mapping(src, dst, columns):
+    if (src, dst) in RISK_MART_EDGES:
+        merchant = dst == "gold.mart_merchant_risk_history"
+        mappings = dict(
+            source_id="t0 merchant_category" if merchant else "t0",
+            cohort_date="t0",
+            as_of="t0",
+            horizon_days="family",
+            observations="source_id",
+            mature_observations="label label_available_at t0",
+            adverse_outcomes="label label_available_at t0",
+            exposure="exposure",
+            exposure_at_risk="exposure label label_available_at t0",
+        )
+        if merchant:
+            mappings["merchant_category"] = "merchant_category"
+        return mappings
     if (src, dst) in RISK_EDGES:
         label = "outcome_status event_date t0"
         if dst != "gold.fct_fraud_outcome":
@@ -140,13 +156,29 @@ def mapping(src, dst, columns):
         copied = {key: key for key in columns} if (src, dst) in PASSTHROUGH else {}
         return {**copied, **MAPPINGS[src, dst]}
     schema, view = dst.split(".")
+    views = {**VIEWS, **RISK_VIEWS}
+    if (
+        schema in {"semantic", "semantic_candidate"}
+        and view in RISK_VIEWS
+        and src == "gold." + RISK_EVALUATION_MART
+    ):
+        return {
+            **same(
+                "as_of horizon_days observations mature_observations adverse_outcomes observed_adverse_rate evaluation_revision label_release_id state weighted_probability synthetic_lgd expected_loss fraud_amount_detected fraud_amount_missed fpr"
+            ),
+            "cohort_date": "week_start",
+            "cohort_end": "week_end",
+            "model_version": "candidate_id",
+            "inference_channel": "channel",
+            "exposure": "scored_exposure",
+        }
     if (
         schema not in {"semantic", "semantic_candidate"}
-        or view not in VIEWS
-        or src != "gold." + VIEWS[view][0]
+        or view not in views
+        or src != "gold." + views[view][0]
     ):
-        raise ValueError(f"Dependencia no declarada {src} → {dst}")
-    return {k: SEMANTIC_INPUTS.get((view, k), v[0]) for k, v in VIEWS[view][1].items()}
+        raise ValueError(f"Dependencia no declarada de {src} a {dst}")
+    return {k: SEMANTIC_INPUTS.get((view, k), v[0]) for k, v in views[view][1].items()}
 
 
 def references(entity):
@@ -164,7 +196,7 @@ def links(source, target):
             if names
         ]
     except KeyError as exc:
-        raise ValueError(f"Columna inexistente en {src} → {dst} {exc}") from exc
+        raise ValueError(f"Columna inexistente en de {src} a {dst} {exc}") from exc
 
 
 def pairs(columns):
@@ -206,6 +238,6 @@ def reconcile(client, source, target, *, write):
         actual = observed(graph, source, target)
     if not wanted or wanted != actual:
         raise ValueError(
-            f"Linaje divergente {source['fullyQualifiedName']} → {target['fullyQualifiedName']} faltan {sorted(wanted - actual)[:2]} sobran {sorted(actual - wanted)[:2]}"
+            f"Linaje divergente de {source['fullyQualifiedName']} a {target['fullyQualifiedName']}. Faltan {sorted(wanted - actual)[:2]} sobran {sorted(actual - wanted)[:2]}"
         )
     return len(wanted)

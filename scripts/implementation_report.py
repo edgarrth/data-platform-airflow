@@ -103,7 +103,7 @@ def main():
             dags=rows,
         ),
     )
-    folder = ROOT / ".validation/implementacion-v2.13"
+    folder = ROOT / "artifacts/reports"
     folder.mkdir(parents=True, exist_ok=True)
     lines = [
         "# Ejecuciones de Airflow y alcance de la prueba",
@@ -123,7 +123,7 @@ def main():
     for row in rows:
         tasks = row.get("tasks", {})
         lines.append(
-            f"| {row['code']} | [{row['name']}](http://127.0.0.1:8080/dags/{row['name']}) | {row['state']} | {row.get('run_type', '—')} | {tasks.get('success', 0)} | {tasks.get('skipped', 0)} | {row.get('total', 0)} |"
+            f"| {row['code']} | [{row['name']}](http://127.0.0.1:8080/dags/{row['name']}) | {row['state']} | {row.get('run_type', 'Sin ejecución')} | {tasks.get('success', 0)} | {tasks.get('skipped', 0)} | {row.get('total', 0)} |"
         )
     (folder / "ejecuciones.md").write_text("\n".join(lines) + "\n")
     print(

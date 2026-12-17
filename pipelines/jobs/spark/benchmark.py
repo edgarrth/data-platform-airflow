@@ -1,4 +1,4 @@
-"""Ruta Kafka→Kafka acotada de laboratorio en PySpark 4.3.0."""
+"""Ensayo acotado de lectura y escritura en Kafka con PySpark 4.3.0."""
 
 import json
 import sys

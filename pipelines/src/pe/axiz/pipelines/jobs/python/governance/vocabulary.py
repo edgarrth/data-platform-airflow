@@ -13,6 +13,11 @@ class Term:
 
 GLOSSARY = "EdepFinanzas"
 TERMS = {
+    "RendimientoModelo": Term(
+        "Rendimiento de modelo",
+        "Model performance",
+        "Evaluación de decisiones históricas sobre resultados maduros, por versión, canal y cohorte.",
+    ),
     "Correspondencia": Term(
         "Correspondencia de claves",
         "Key mapping",

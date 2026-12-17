@@ -38,20 +38,31 @@ FEATURES = CONTRACT["features"]
 ENV = {name: version(name) for name in ("scikit-learn", "numpy", "scipy", "skops", "shap")}
 
 
-def frame(db, key, family):
+def frame(db, key, family, *, label_dataset=None, include_feature_hash=False):
     refs = read(db, key)
+    labels_at_cut = read(db, label_dataset) if label_dataset else refs
+    subset = refs.get("families", {}).get(family)
+    revised = labels_at_cut.get("families", {}).get(family)
+    # Las revisiones de etiquetas anteriores sólo conservan el manifest conjunto.
+    if subset and revised:
+        features_ref, label_refs = subset["features"], revised["labels"]
+    else:
+        features_ref, label_refs = refs["features"], labels_at_cut["labels"]
     with closing(storage()) as s3:
 
-        def entities(layer):
-            raw = gzip.decompress(fetch(s3, "ml-artifacts", refs[layer]["object"]))
-            rows = pd.DataFrame.from_records(json.loads(line) for line in raw.splitlines())
-            if len(rows) != refs[layer]["count"] or rows.source_id.duplicated().any():
+        def entities(layer, *, fingerprint=False):
+            raw = gzip.decompress(fetch(s3, "ml-artifacts", layer["object"]))
+            records = (json.loads(line) for line in raw.splitlines())
+            if fingerprint:
+                records = (dict(value, feature_sha256=digest(value).hex()) for value in records)
+            rows = pd.DataFrame.from_records(records)
+            if len(rows) != layer["count"] or rows.source_id.duplicated().any():
                 raise ValueError("Grano incorrecto")
             return rows
 
-        features = entities("features")
-        labels = entities("labels")
-    if set(features.columns) != {
+        features = entities(features_ref, fingerprint=include_feature_hash)
+        labels = entities(label_refs)
+    expected_features = {
         "source_id",
         "family",
         "entity_id",
@@ -59,7 +70,15 @@ def frame(db, key, family):
         "observed_at",
         "available_at",
         *FEATURES,
-    } or set(labels.columns) != {"source_id", "label", "audit_group", "label_available_at"}:
+    }
+    if include_feature_hash:
+        expected_features.add("feature_sha256")
+    if set(features.columns) != expected_features or set(labels.columns) != {
+        "source_id",
+        "label",
+        "audit_group",
+        "label_available_at",
+    }:
         raise ValueError("Contrato de ML divergente")
     data = features.merge(labels, on="source_id", validate="one_to_one")
     if len(data) != len(features) or len(data) != len(labels):

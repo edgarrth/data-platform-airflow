@@ -49,6 +49,7 @@ from pe.axiz.pipelines.jobs.python.governance.vocabulary import (
 )
 from pe.axiz.pipelines.jobs.python.semantic.model import VIEWS
 
+from scripts import catalog_coverage
 from scripts.catalog_coverage import inventory
 
 
@@ -81,7 +82,10 @@ def tagged():
 
 def test_inventory_identity_and_vocabulary():
     names = list(inventory())
-    assert len(set(names)) == len(names) == 45
+    assert len(set(names)) == len(names) == 59
+    assert "edep_lake.edep.silver.credit_installment_history" in names
+    assert "edep_lake.edep.gold.fct_merchant_loss" in names
+    assert "edep_pg.warehouse.semantic.credit_risk_metrics" in names
     assert set(TABLE_TERMS.values()) | set(BY_TERM) <= TERMS.keys()
     assert sum(len(names.split()) for names in BY_TERM.values()) == len(FIELDS)
     for key, term in TERMS.items():
@@ -89,6 +93,37 @@ def test_inventory_identity_and_vocabulary():
         assert set(term.related) <= TERMS.keys()
     assert len(EDGES) == len(set(EDGES)) == 30
     assert {k.split(".")[1] for pair in EDGES for k in pair} <= TABLE_TERMS.keys()
+
+
+def test_inventory_checks_physical_sources_alongside_column_lineage(monkeypatch):
+    monkeypatch.setattr(catalog_coverage, "EDGES", ())
+    monkeypatch.setattr(catalog_coverage, "RISK_EDGES", ())
+    monkeypatch.setattr(catalog_coverage, "RISK_MART_EDGES", ())
+    monkeypatch.setattr(catalog_coverage, "VIEWS", {})
+    monkeypatch.setattr(catalog_coverage, "RISK_VIEWS", {})
+    monkeypatch.setattr(catalog_coverage, "TARGETS", {"settlements": ("settlements",)})
+    name = "edep_lake.edep.silver.settlements"
+    path = "edep_rustfs.bronze.payments.settlements"
+    source, unknown, target = "container-id", "other-id", "table-id"
+    client = Mock()
+    client.entity.return_value = {"id": target}
+    nodes = [
+        dict(id=source, type="container", fullyQualifiedName=path),
+        dict(id=unknown, type="container", fullyQualifiedName="other.inbound"),
+    ]
+    graph = dict(nodes=nodes, upstreamEdges=[dict(fromEntity=source, toEntity=target)])
+    client.get.return_value = graph
+    assert catalog_coverage.audit_lineage(client) == (
+        [],
+        [dict(target=name, verified=[path], missing=[])],
+        {},
+    )
+    graph["upstreamEdges"] = [dict(fromEntity=unknown, toEntity=target)]
+    assert catalog_coverage.audit_lineage(client) == (
+        [],
+        [dict(target=name, verified=[], missing=[path])],
+        {name: [unknown]},
+    )
 
 
 def test_vocabulary_requires_actual_synonyms_and_relations():

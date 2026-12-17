@@ -5,6 +5,7 @@ from datetime import timedelta
 import pendulum
 from airflow.sdk import Asset, dag, task, task_group
 from airflow.timetables.interval import CronDataIntervalTimetable
+from pe.axiz.pipelines.demo_schedules import cron
 from pe.axiz.pipelines.taxonomy import tags
 
 BRONZE = Asset("bronze.customer_fx")
@@ -12,7 +13,7 @@ BRONZE = Asset("bronze.customer_fx")
 
 @dag(
     dag_id="customer_fx_api_ingestion",
-    schedule=CronDataIntervalTimetable("15 * * * *", timezone="America/Lima"),
+    schedule=CronDataIntervalTimetable(cron("15 * * * *", "*/2 * * * *"), timezone="America/Lima"),
     start_date=pendulum.datetime(2026, 1, 1, tz="America/Lima"),
     catchup=False,
     max_active_runs=1,

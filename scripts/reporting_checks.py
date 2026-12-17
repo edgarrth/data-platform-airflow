@@ -55,6 +55,7 @@ ROLLBACK;
 """
 
 VIEWS = {
+    "alert_delivery_summary",
     "alerts",
     "batch_scores",
     "catalog",
@@ -70,6 +71,9 @@ VIEWS = {
     "model_alert_state",
     "operations",
     "quality",
+    "quality_demo_phase_matrix",
+    "quality_dimension_history",
+    "quality_rule_evaluation_detail",
     "reconciliation",
     "risk_publications",
     "seed",

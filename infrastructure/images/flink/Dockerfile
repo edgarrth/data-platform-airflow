@@ -9,5 +9,6 @@ COPY artifacts/jars/zstd-jni-1.5.7-6.jar /opt/flink/lib/
 RUN mkdir -p /opt/flink/plugins/s3-fs-hadoop /opt/flink/state \
     && cp /opt/flink/opt/flink-s3-fs-hadoop-*.jar /opt/flink/plugins/s3-fs-hadoop/ \
     && chown flink:flink /opt/flink/state \
-    && python3 -c 'from pyflink.datastream import StreamExecutionEnvironment; import ssl,ctypes'
+    && chmod -R a+rX,go-w /usr/local/lib/python3.12/site-packages/
 USER flink
+RUN python3 -c 'from pyflink.datastream import StreamExecutionEnvironment; import ssl,ctypes'

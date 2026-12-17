@@ -9,19 +9,21 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 from pe.axiz.pipelines.jobs.python.processing.plans import digest
 from pe.axiz.pipelines.jobs.python.semantic import engine
-from pe.axiz.pipelines.jobs.python.semantic.model import MODEL_VERSION, VIEWS
+from pe.axiz.pipelines.jobs.python.semantic.model import MODEL_VERSION, RISK_VIEWS, VIEWS
+
+VIEWS_FOR_AUTHORING = {**VIEWS, **RISK_VIEWS}
 
 
 def export():
     return dict(
         model="payments",
         version=MODEL_VERSION,
-        views=VIEWS,
+        views=VIEWS_FOR_AUTHORING,
         metrics={
             k: dict(
                 **v,
                 dimensions=list(engine.list_dimensions(k)),
-                expression_sha256=digest(engine.METRICS[k][1]).hex(),
+                expression_sha256=digest(engine.ALL_METRICS[k][1]).hex(),
             )
             for k, v in engine.list_metrics().items()
         },
@@ -54,7 +56,7 @@ def plan(doc):
         approved_sha256=digest(expected).hex(),
         changes=changes,
         compatible=doc == expected,
-        dependencies={k: v[0] for k, v in VIEWS.items()},
+        dependencies={k: v[0] for k, v in VIEWS_FOR_AUTHORING.items()},
     )
 
 

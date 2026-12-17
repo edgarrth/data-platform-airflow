@@ -6,6 +6,8 @@
 !pipelines/jobs/flink/live.py
 !artifacts/excel-deps/**
 !artifacts/jars/iceberg-*.jar
+!artifacts/jars/openlineage-spark_*.jar
+!artifacts/jars/kafka-clients-*.jar
 !pipelines/jobs/spark/driver.py
 !pipelines/quality/**
 !artifacts/duckdb-deps/**

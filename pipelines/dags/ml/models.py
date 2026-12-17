@@ -170,11 +170,30 @@ def monitor(code, name, cron):
             with control() as db:
                 if not db.execute("SELECT 1 FROM ml_control.active LIMIT 1").fetchone():
                     raise AirflowSkipException("Sin modelo aprobado")
-            return isolated(
-                code, dict(cutoff=instant.astimezone(pendulum.timezone(TZ)).isoformat())
-            )
+            cutoff = instant.astimezone(pendulum.timezone(TZ)).isoformat()
+            return dict(cutoff=cutoff, states=isolated(code, dict(cutoff=cutoff)))
 
-        measure()
+        measured = measure()
+        if code == "M08":
+
+            @task(
+                pool="heavy_compute",
+                queue="spark",
+                execution_timeout=timedelta(minutes=25),
+                outlets=[Asset("gold_ml.risk_aggregates.ready")],
+            )
+            def publish_aggregates(result):
+                from pe.axiz.pipelines.jobs.python.ml.risk_aggregates import freeze
+                from pe.axiz.pipelines.jobs.python.processing.plans import submit
+                from pe.axiz.pipelines.jobs.spark.runtime import control
+
+                with control() as db:
+                    publication = freeze(db, result["cutoff"])
+                if not publication:
+                    raise AirflowSkipException("Sin evaluaciones publicables")
+                submit(publication, operation="M08_AGGREGATES")
+
+            publish_aggregates(measured)
 
     return evaluate()
 

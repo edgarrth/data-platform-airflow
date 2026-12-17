@@ -4,6 +4,7 @@ from datetime import timedelta
 
 import pendulum
 from airflow.sdk import dag, get_current_context, task
+from pe.axiz.pipelines.demo_schedules import cron
 from pe.axiz.pipelines.taxonomy import tags
 
 SPECS = (
@@ -17,7 +18,7 @@ SPECS = (
 def build(code, name, schedule, action):
     @dag(
         dag_id=name,
-        schedule=schedule,
+        schedule=cron(schedule, "*/2 * * * *"),
         start_date=pendulum.datetime(2026, 1, 1, tz="America/Lima"),
         max_active_runs=1,
         catchup=False,
@@ -60,7 +61,20 @@ def build(code, name, schedule, action):
                 return record(conn, code, ctx, count, get_current_context()["run_id"])
 
         cut = resolve_entities()
-        record_evidence(cut, reconcile(cut))
+        evidence = record_evidence(cut, reconcile(cut))
+        if code == "G02":
+
+            @task
+            def sync_executions():
+                from contextlib import closing
+
+                from pe.axiz.pipelines.jobs.python.governance.catalog import Catalog
+                from pe.axiz.pipelines.jobs.python.governance.lineage_events import consume
+
+                with closing(Catalog()) as client:
+                    return consume(client)
+
+            sync_executions() >> evidence
 
     return workflow()
 

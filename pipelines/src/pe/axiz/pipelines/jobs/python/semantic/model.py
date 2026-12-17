@@ -88,3 +88,38 @@ VIEWS = {
         },
     ],
 }
+
+RISK_VIEWS = {
+    family + "_risk_metrics": [
+        f"mart_{family}_risk_history",
+        {
+            "cohort_date": ["cohort_date", "date"],
+            "as_of": ["as_of", "date"],
+            "horizon_days": ["horizon_days", "integer"],
+            "observations": ["observations", "bigint"],
+            "mature_observations": ["mature_observations", "bigint"],
+            "adverse_outcomes": ["adverse_outcomes", "bigint"],
+            "observed_adverse_rate": ["adverse_outcomes mature_observations", "numeric(24,8)"],
+            "exposure": ["exposure", "numeric(24,2)"],
+            "exposure_at_risk": ["exposure_at_risk", "numeric(24,2)"],
+            "cohort_end": ["cohort_date", "date"],
+            "model_version": ["", "text"],
+            "inference_channel": ["", "text"],
+            "evaluation_revision": ["", "bigint"],
+            "label_release_id": ["", "text"],
+            "state": ["", "text"],
+            "weighted_probability": ["", "numeric(24,8)"],
+            "synthetic_lgd": ["", "numeric(24,8)"],
+            "expected_loss": ["", "numeric(24,2)"],
+            "fraud_amount_detected": ["", "numeric(24,2)"],
+            "fraud_amount_missed": ["", "numeric(24,2)"],
+            "fpr": ["", "numeric(24,8)"],
+        },
+    ]
+    for family in ("credit", "fraud", "merchant")
+}
+RISK_VIEWS["merchant_risk_metrics"][1]["merchant_category"] = ["merchant_category", "text"]
+
+
+def views_for(snapshots):
+    return {**VIEWS, **{name: spec for name, spec in RISK_VIEWS.items() if spec[0] in snapshots}}

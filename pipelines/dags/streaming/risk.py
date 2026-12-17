@@ -84,6 +84,8 @@ def register(process, name, schedule, output):
                     if not db.execute("SELECT 1 FROM ml_control.active LIMIT 1").fetchone():
                         raise AirflowSkipException("Sin modelo aprobado")
                 conf = ctx["dag_run"].conf or {}
+                if set(conf) == {"resolution_id"}:
+                    raise AirflowSkipException("Ejecución autorizada de corrección")
                 if set(conf) - {"business_date"}:
                     raise ValueError("Sólo se permite business_date")
                 cutoff = (
@@ -121,6 +123,44 @@ def register(process, name, schedule, output):
                 get_current_context()["outlet_events"][output].extra = snapshot
 
             publish_batch.expand(snapshot=commit_predictions.expand(batch_id=batch_inference()))
+
+            @task(
+                outlets=[output],
+                pool="heavy_compute",
+                queue="spark",
+                execution_timeout=timedelta(minutes=30),
+            )
+            def publish_resolution():
+                from uuid import UUID
+
+                from pe.axiz.pipelines.jobs.python.ml.worker import isolated
+                from pe.axiz.pipelines.jobs.python.processing.plans import submit
+                from pe.axiz.pipelines.jobs.spark.runtime import control
+
+                context = get_current_context()
+                conf = context["dag_run"].conf or {}
+                if set(conf) != {"resolution_id"}:
+                    raise AirflowSkipException("Sin orden de corrección")
+                approval = str(UUID(conf["resolution_id"]))
+                resolved = isolated("M07_RESOLVE", dict(approval_id=approval))
+                if resolved != approval:
+                    raise ValueError("Cambió la orden de corrección")
+                submit(approval, operation="M07_RESOLVE")
+                with control() as db:
+                    result = db.execute(
+                        """SELECT silver_snapshot_id,gold_snapshot_id
+                           FROM ml_control.prediction_resolution_commit WHERE approval_id=%s""",
+                        (approval,),
+                    ).fetchone()
+                if not result:
+                    raise ValueError("La corrección carece de snapshots comprometidos")
+                context["outlet_events"][output].extra = dict(
+                    resolution_id=approval,
+                    snapshot_id=str(result[0]),
+                    gold_snapshot_id=str(result[1]),
+                )
+
+            publish_resolution()
         confirm.expand(
             window=publish_snapshot.expand(
                 window=merge_revisions.expand(window=resolve_committed_windows())

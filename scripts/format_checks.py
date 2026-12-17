@@ -211,12 +211,33 @@ def compact(mode, project, experiment):
     from scripts.financial_trial import probe
 
     name = "lakehouse_table_maintenance"
+    light = {}
+
+    def observe_contention(api, pending):
+        if light or name not in pending:
+            return
+        run_id = pending[name]
+        path = f"/{name}/dagRuns/{run_id}/taskInstances"
+        try:
+            rows = api.request("GET", path, params={"limit": 50})["task_instances"]
+            tasks = {
+                row["task_id"]: row["state"]
+                for row in rows
+                if row["task_id"] in {"compact.iceberg", "compact.delta_parquet"}
+            }
+            if set(tasks.values()) not in ({"running", "scheduled"}, {"running", "queued"}):
+                return
+            light.update(exercise(api, ["customer_fx_api_ingestion"], 180))
+        except (OSError, ValueError, RuntimeError, httpx.HTTPError) as error:
+            light["error"] = type(error).__name__
+
     with httpx.Client(base_url="http://127.0.0.1:8080", trust_env=False, timeout=20) as client:
         runs = exercise(
             Airflow(client),
             [name],
             1800,
             conf={"experiment": str(UUID(experiment)), "operation": "compact"},
+            on_pending=observe_contention,
         )
     script = """
 import json
@@ -234,6 +255,7 @@ with control() as db:
 """
     return dict(
         run=runs[name],
+        light_during_compaction=light,
         **probe(mode, project, reader_source(experiment, script)),
     )
 

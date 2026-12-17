@@ -1,12 +1,15 @@
 """P01. Contrato protegido de liquidaciones v2."""
 
 import os
-from datetime import timedelta
+import re
+from datetime import date, timedelta
 
 import pendulum
+from airflow.providers.sftp.sensors.sftp import SFTPSensor
 from airflow.sdk import Asset, dag, get_current_context, task, task_group
 from airflow.timetables.assets import AssetOrTimeSchedule
 from airflow.timetables.trigger import CronTriggerTimetable
+from pe.axiz.pipelines.demo_schedules import enabled as demo_schedules
 from pe.axiz.pipelines.taxonomy import tags
 
 ARRIVAL = Asset("sftp.settlements.ready")
@@ -44,22 +47,40 @@ def settlements_ingestion():
 
     @task_group
     def receive(scheduled):
+        @task
+        def expected_path():
+            conf = get_current_context()["dag_run"].conf or {}
+            name = conf.get("expected_file")
+            if name is None:
+                return None
+            pattern = r"settlements_([0-9]{8})_[a-zA-Z0-9-]{1,48}\.csv"
+            match = re.fullmatch(pattern, name) if isinstance(name, str) else None
+            if not match:
+                raise ValueError("Nombre de liquidación esperada inválido")
+            date.fromisoformat(match[1])
+            return "/inbound/" + name
+
+        @task.branch
+        def select_wait(path):
+            return "receive.wait_for_expected_file" if path else "receive.wait_ready"
+
         @task.sensor(mode="reschedule", poke_interval=60, timeout=3600, soft_fail=True)
-        def wait_ready(is_scheduled):
+        def wait_ready(is_scheduled, path=None):
             from pe.axiz.pipelines.jobs.python.ingestion.sftp_control import candidates
             from pe.axiz.pipelines.jobs.python.ingestion.sftp_runtime import db
 
             with db() as conn:
-                # La ruta programada pudo consumir el aviso mientras esperaba su turno.
+                if path:
+                    return bool(candidates(conn, scheduled=True, path=path))
                 return not is_scheduled or bool(candidates(conn, scheduled=True))
 
-        @task
-        def discover_files(is_scheduled):
+        @task(trigger_rule="none_failed_min_one_success")
+        def discover_files(is_scheduled, path):
             from pe.axiz.pipelines.jobs.python.ingestion.sftp_control import candidates
             from pe.axiz.pipelines.jobs.python.ingestion.sftp_runtime import db
 
             with db() as conn:
-                return candidates(conn, scheduled=is_scheduled)
+                return candidates(conn, scheduled=is_scheduled, path=path)
 
         @task
         def revalidate_stability(ids):
@@ -88,8 +109,22 @@ def settlements_ingestion():
 
             return encrypt(ref)
 
-        ids = discover_files(scheduled)
-        wait_ready(scheduled) >> ids
+        path = expected_path()
+        branch = select_wait(path)
+        expected = SFTPSensor(
+            task_id="wait_for_expected_file",
+            path=path,
+            sftp_conn_id="sftp_settlements",
+            deferrable=True,
+            poke_interval=10,
+            timeout=60 if demo_schedules() else 3600,
+        )
+        ready = wait_ready(scheduled)
+        stable_expected = wait_ready.override(task_id="wait_expected_stability")(scheduled, path)
+        branch >> [expected, ready]
+        expected >> stable_expected
+        ids = discover_files(scheduled, path)
+        [ready, stable_expected] >> ids
         refs = plan_batches(claim_candidates(revalidate_stability(ids)))
         return transfer_and_encrypt.expand(ref=refs)
 

@@ -6,6 +6,32 @@ from unittest.mock import Mock
 import duckdb
 import pytest
 from pe.axiz.pipelines.jobs.python.governance import catalog, gate, profiling
+from requests import ConnectionError, HTTPError, ReadTimeout
+
+
+def test_catalog_startup_retries_transient_login_only(monkeypatch):
+    session = Mock(headers={})
+    auth = Mock()
+    auth.json.return_value = {"accessToken": "test-token"}
+    session.post.side_effect = [ReadTimeout(), ConnectionError(), auth]
+    delay = Mock()
+    monkeypatch.setattr(catalog.requests, "Session", lambda: session)
+    monkeypatch.setattr(catalog.time, "sleep", delay)
+    client = catalog.Catalog("fixture", b"fixture", login_attempts=4)
+    assert session.headers == {"Authorization": "Bearer test-token"}
+    assert session.post.call_count == 3 and delay.call_count == 2
+    client.close()
+    session.close.assert_called_once()
+
+
+def test_catalog_authorization_failure_is_not_retried(monkeypatch):
+    session = Mock()
+    session.post.return_value.raise_for_status.side_effect = HTTPError("403")
+    monkeypatch.setattr(catalog.requests, "Session", lambda: session)
+    with pytest.raises(HTTPError, match="403"):
+        catalog.Catalog("fixture", b"fixture", login_attempts=4)
+    session.post.assert_called_once()
+    session.close.assert_called_once()
 
 
 @pytest.fixture
@@ -105,8 +131,9 @@ def test_gate_requires_complete_g03(monkeypatch):
     db = Mock()
     ctx = dict(release="id", hash="aa", tables=22)
     monkeypatch.setattr(gate, "resolve", lambda _: ctx)
+    monkeypatch.setattr(gate.stream_assets, "committed", lambda _: [])
     db.execute.return_value.fetchone.return_value = (160,)
-    rows = [("G01", 22), ("G02", len(gate.EDGES)), ("G03", 160), ("G04", 22)]
+    rows = [("G01", 39), ("G02", len(gate.EDGES) + 34), ("G03", 160), ("G04", 22)]
     db.execute.return_value.fetchall.return_value = rows
     assert not gate.verified(db, ctx)
     rows.append(("G03", 161))
@@ -127,8 +154,18 @@ def test_cold_install_resolves_profile_dependencies_before_policy(monkeypatch):
     def put(resource, **body):
         if resource == "policies":
             assert {"edep_lake", "organization", "vocabulary"} <= existing
-            assert body["rules"][1] == catalog.PROFILE_RULE
-            assert body["rules"][1]["operations"] == ["EditDataProfile"]
+            rules = {rule["name"]: rule for rule in body["rules"]}
+            assert rules["profile_silver_finance"] == catalog.PROFILE_RULE
+            assert rules["profile_silver_finance"]["operations"] == ["EditDataProfile"]
+            bronze = rules["publish_bronze_catalog"]
+            assert bronze["resources"] == ["container"]
+            assert bronze["operations"] == ["Create", "ViewAll", "EditLineage"]
+            assert bronze["condition"] == "matchAnyServiceName('edep_rustfs','edep_sftp')"
+            protection = rules["protect_catalog_administration"]
+            assert protection["effect"] == "deny"
+            assert {"user", "policy", "team", "role", "storageService"} <= set(
+                protection["resources"]
+            )
             seen.append(body["name"])
         if resource == "services/databaseServices":
             existing.add(body["name"])

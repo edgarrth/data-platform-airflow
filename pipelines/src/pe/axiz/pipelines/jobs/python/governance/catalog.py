@@ -1,12 +1,21 @@
 """Cliente de catálogo. Las tareas sólo usan la identidad de publicación."""
 
 import base64
+import time
 from pathlib import Path
 from urllib.parse import quote
 
 import requests
 
-from . import insights
+from . import (
+    additional_sources,
+    bronze_assets,
+    insights,
+    lineage_events,
+    source_assets,
+    stream_assets,
+)
+from .access import ADMIN_RESOURCES
 from .ownership import ensure_organization
 from .vocabulary import ensure_vocabulary
 
@@ -15,21 +24,36 @@ PUBLISHER = "edep_publisher"
 
 
 class Catalog:
-    def __init__(self, user=PUBLISHER, password=None, base=API):
+    def __init__(self, user=PUBLISHER, password=None, base=API, *, login_attempts=1):
+        if login_attempts < 1:
+            raise ValueError("Se requiere al menos un intento de autenticación")
         self.base = base
-        self.session = requests.Session()
-        self.session.trust_env = False
         if password is None:
             password = Path("/run/secrets/om_publish").read_bytes()
-        auth = self.session.post(
-            self.base + "users/login",
-            json=dict(
-                email=user + "@openmetadata.org", password=base64.b64encode(password).decode()
-            ),
-            timeout=12,
-        )
-        auth.raise_for_status()
-        self.session.headers.update(Authorization="Bearer " + auth.json()["accessToken"])
+        credentials = {
+            "email": user + "@openmetadata.org",
+            "password": base64.b64encode(password).decode(),
+        }
+        self.session = requests.Session()
+        self.session.trust_env = False
+        try:
+            for attempt in range(login_attempts):
+                try:
+                    auth = self.session.post(
+                        self.base + "users/login", json=credentials, timeout=12
+                    )
+                    auth.raise_for_status()
+                    self.session.headers.update(
+                        Authorization="Bearer " + auth.json()["accessToken"]
+                    )
+                    break
+                except (requests.ConnectionError, requests.Timeout):
+                    if attempt + 1 == login_attempts:
+                        raise
+                    time.sleep(2)
+        except Exception:
+            self.session.close()
+            raise
 
     def call(self, method, path, body=None, missing=False, **params):
         result = self.session.request(
@@ -83,6 +107,18 @@ def provision(admin, password):
 
 def provision_assets(admin):
     admin.put(
+        "services/storageServices",
+        name=bronze_assets.SERVICE,
+        serviceType="S3",
+        description="Objetos y prefijos Bronze de RustFS mediante la API S3.",
+    )
+    admin.put(
+        "services/storageServices",
+        name=bronze_assets.SFTP_SERVICE,
+        serviceType="CustomStorage",
+        description="Ubicación de llegada SFTP del caso de custodia.",
+    )
+    admin.put(
         "services/databaseServices",
         name="edep_lake",
         serviceType="CustomDatabase",
@@ -98,6 +134,16 @@ def provision_assets(admin):
         description="Proyecciones certificadas de pagos",
     )
     admin.put("databases", name="warehouse", service="edep_pg", description="Consumo de pagos")
+    admin.put(
+        "services/databaseServices",
+        name=source_assets.SERVICE,
+        serviceType="Postgres",
+        description="PostgreSQL de origen de los datos financieros sintéticos.",
+    )
+    admin.put("databases", name="source", service=source_assets.SERVICE)
+    admin.put("databaseSchemas", name="payments", database=source_assets.DATABASE)
+    additional_sources.provision(admin)
+    lineage_events.provision(admin)
     for schema in ("semantic_candidate", "semantic", "gold_store"):
         admin.put(
             "databaseSchemas",
@@ -118,6 +164,12 @@ def provision_assets(admin):
             database="edep_lake.edep",
             description="Tablas Iceberg " + name,
         )
+    admin.put(
+        "services/messagingServices",
+        name=stream_assets.SERVICE,
+        serviceType="Kafka",
+        description="Tópicos del broker verificados durante la inicialización.",
+    )
     ensure_organization(admin)
     ensure_vocabulary(admin)
     assign_namespaces(admin)
@@ -127,6 +179,8 @@ def assign_namespaces(admin):
     for name, team, schemas in (
         ("edep_lake.edep", "data_governance", ("silver", "gold", "gold_ml")),
         ("edep_pg.warehouse", "payments_data", ("gold_store", "semantic_candidate", "semantic")),
+        (source_assets.DATABASE, "payments_data", ("payments",)),
+        (additional_sources.MONGO_DATABASE, "data_governance", ("default",)),
     ):
         ref = dict(type="team", id=admin.entity("teams", team)["id"])
         for schema in ("", *schemas):
@@ -179,6 +233,52 @@ def provision_writer(admin, password):
                     "EditEntityRelationship",
                     "EditTestDefinitionLibrary",
                 ],
+            ),
+            dict(
+                name="publish_bronze_catalog",
+                effect="allow",
+                resources=["container"],
+                operations=["Create", "ViewAll", "EditLineage"],
+                condition=(
+                    f"matchAnyServiceName('{bronze_assets.SERVICE}','{bronze_assets.SFTP_SERVICE}')"
+                ),
+            ),
+            dict(
+                name="publish_kafka_topics",
+                effect="allow",
+                resources=["topic"],
+                operations=["Create", "ViewAll", "EditLineage"],
+                condition=f"matchAnyServiceName('{stream_assets.SERVICE}')",
+            ),
+            dict(
+                name="publish_reference_endpoints",
+                effect="allow",
+                resources=["apiEndpoint"],
+                operations=["Create", "ViewAll", "EditLineage"],
+                condition=f"matchAnyServiceName('{additional_sources.API_SERVICE}')",
+            ),
+            dict(
+                name="publish_openlineage_executions",
+                effect="allow",
+                resources=["pipeline"],
+                operations=["Create", "ViewAll", "EditStatus"],
+                condition="matchAnyServiceName('edep_airflow','edep_spark')",
+            ),
+            dict(
+                name="protect_catalog_administration",
+                effect="deny",
+                resources=[
+                    *ADMIN_RESOURCES,
+                    "databaseSchema",
+                    "database",
+                    "mlmodelService",
+                    "storageService",
+                    "messagingService",
+                    "apiService",
+                    "apiCollection",
+                    "pipelineService",
+                ],
+                operations=["Create", "Delete", "EditAll"],
             ),
             PROFILE_RULE,
             insights.RULE,

@@ -7,43 +7,61 @@ from pe.axiz.pipelines.jobs.python.governance.catalog import Catalog
 
 from scripts.evidence import ROOT, record
 
+AREAS = {
+    "Data Governance",
+    "Data Architecture",
+    "Data Modeling & Design",
+    "Data Storage & Operations",
+    "Data Security",
+    "Data Integration & Interoperability",
+    "Document & Content Management",
+    "Reference & Master Data",
+    "Data Warehousing & BI",
+    "Metadata Management",
+    "Data Quality Management",
+}
+
+
+def documented_assets(readme, graph):
+    start, end = "<!-- governance:start -->", "<!-- governance:end -->"
+    if (
+        readme.count(start) != 1
+        or readme.count(end) != 1
+        or readme.index(start) > readme.index(end)
+    ):
+        raise ValueError("Faltan los delimitadores de la matriz DAMA")
+    table = readme.split(start)[1].split(end)[0].strip().splitlines()
+    rows = [[cell.strip() for cell in row.strip("|").split("|")] for row in table[2:]]
+    if (
+        len(rows) != len(AREAS)
+        or any(len(row) != 4 for row in rows)
+        or {r[0] for r in rows} != AREAS
+    ):
+        raise ValueError("Matriz DAMA incompleta")
+    for area, control, check, links in rows:
+        api = re.search(r"/tables/name/([^ )]+)\)", links)
+        task = re.search(r"(G0[1-4]) `([a-z_]+)`", check)
+        if not api or not task or not control or "AT-" not in check:
+            raise ValueError("Sin referencias suficientes en " + area)
+        key = api[1]
+        code, task_name = task.groups()
+        block = graph.partition("## " + code + " ")[2].split("\n## ")[0]
+        if f"/table/{key})" not in links or f"`{task_name}`" not in block:
+            raise ValueError("Referencia de catálogo o tarea inválida en " + area)
+        yield area, key, f"{code}/{task_name}"
+
 
 def main():
-    heading = "## Gobierno de datos: alineamiento con DAMA-DMBOK y OpenMetadata"
-    doc = (ROOT / "README.md").read_text().split(heading)[1].split("\n## ")[0]
-    lines = [s.strip("|").split("|") for s in doc.splitlines() if s.startswith("| ")][1:]
-    folder = ROOT / ".validation/implementacion-v2.13"
-    graph = (folder / "grafo.md").read_text()
-    expected = {
-        s.split("|")[1].strip()
-        for s in (ROOT / ".validation/definitions/diseno-tecnicov2.13.md")
-        .read_text()
-        .split("### 9.8 ")[1]
-        .split("### 9.9 ")[0]
-        .splitlines()
-        if s.startswith("| ")
-    }
-    expected.remove("Área DAMA-DMBOK")
-    if len(lines) != 11 or {row[0].strip() for row in lines} != expected:
-        raise ValueError("Matriz DAMA incompleta")
+    folder = ROOT / "artifacts/reports"
+    assets = list(
+        documented_assets((ROOT / "README.md").read_text(), (folder / "grafo.md").read_text())
+    )
     base = "http://127.0.0.1:8585/api/v1/"
     data = []
     with closing(
         Catalog(password=(ROOT / ".secrets/platform/runtime/om_publish").read_bytes(), base=base)
     ) as catalog:
-        for row in lines:
-            area, om, control, test, link = [col.strip() for col in row]
-            key = link.split("/tables/name/")[1].split(")")[0]
-            code, task = re.findall(r"(G0[1-4]) `([a-z_]+)`", test)[0]
-            block = graph.split("## " + code + " ")[1].split("\n## ")[0]
-            if not (
-                om
-                and control
-                and "AT-" in test
-                and "/table/" + key + ")" in link
-                and f"`{task}`" in block
-            ):
-                raise ValueError("Sin referencias suficientes en " + area)
+        for area, key, task in assets:
             entity = catalog.entity("tables", key, fields="owners,tags")
             if (
                 entity.get("deleted")
@@ -61,7 +79,7 @@ def main():
                     id=entity["id"],
                     columns=len(entity["columns"]),
                     contract=contract["id"],
-                    task=code + "/" + task,
+                    task=task,
                 )
             )
     result = record("governance-inventory", dict(status="PASS", rows=data))

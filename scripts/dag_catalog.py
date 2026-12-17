@@ -26,8 +26,8 @@ def generate():
     ]
     table = [
         START,
-        "| Código y DAG | Dominio y malla | Modo y motor | Disparador y capa | Finalidad |",
-        "|---|---|---|---|---|",
+        "| Código y DAG | Dominio | Mallas | Modos | Motores | Disparadores | Capas | Finalidad |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in registry["dags"]:
         key = r["id"]
@@ -45,9 +45,16 @@ def generate():
             raise ValueError(key)
         module.append(f'    "{key}": {json.dumps(tags)},')
         name = r["dag_id"]
-        table.append(
-            f"| {key} [{name}](http://127.0.0.1:8080/dags/{name}) | {r['domain']} · {', '.join(r['mesh'])} | {', '.join(r['processing_mode'])} · {', '.join(r['engine'])} | {', '.join(r['trigger_type'])} · {', '.join(r['layer'])} | {r['purpose']} |"
-        )
+        columns = [
+            f"{key} [{name}](http://127.0.0.1:8080/dags/{name})",
+            r["domain"],
+            *(
+                ", ".join(r[field])
+                for field in ("mesh", "processing_mode", "engine", "trigger_type", "layer")
+            ),
+            r["purpose"],
+        ]
+        table.append("| " + " | ".join(columns) + " |")
     module.extend(["}", "# fmt: on", ""])
     table.append(END)
     return "\n".join(module), "\n".join(table)

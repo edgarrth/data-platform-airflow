@@ -85,7 +85,7 @@ def read(db, key):
 
 def resolve(db, step):
     seed = db.execute("SELECT seed_id FROM control.seed_manifest").fetchone()[0]
-    refs = {"seed": seed, "version": 1}
+    refs = {"seed": seed, "version": 2 if step in ("P06", "P07") else 3}
     for parent in PREVIOUS[step]:
         key, _ = resolve(db, parent)
         read(db, key)

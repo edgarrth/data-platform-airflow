@@ -2,9 +2,16 @@
 
 from contextlib import closing
 
-from . import column_checks, insights
+from . import (
+    additional_sources,
+    bronze_assets,
+    column_checks,
+    insights,
+    source_assets,
+    stream_assets,
+)
 from .catalog import Catalog
-from .inventory import cuts, link, sync
+from .inventory import BASE, cuts, link, link_physical, sync
 from .lineage import EDGES
 from .profiling import PROFILES
 from .results import QUALITY_CASE, contracts, quality
@@ -34,6 +41,9 @@ def synchronize(db, code):
         result = PROCESSES[code](db, client)
         if code == "G04":
             insights.report(db, client)
+    if code == "G01":
+        tables, physical_assets, streams, origins = result
+        return len(tables) + len(physical_assets) + 2 * len(streams) + origins
     return len(result) if isinstance(result, dict) else result
 
 
@@ -43,9 +53,18 @@ def required_counts(db, ctx):
             JOIN control.quality_evaluation_plan p USING(plan_id) WHERE p.case_id=%s""",
         (QUALITY_CASE,),
     ).fetchone()[0]
+    streams = len(stream_assets.committed(db))
     return {
-        "G01": ctx["tables"],
-        "G02": len(EDGES),
+        "G01": ctx["tables"]
+        + bronze_assets.EXPECTED_ASSETS
+        + 2 * streams
+        + 1
+        + additional_sources.EXPECTED_ASSETS,
+        "G02": len(EDGES)
+        + bronze_assets.EXPECTED_EDGES
+        + streams
+        + source_assets.EDGES
+        + additional_sources.EXPECTED_EDGES,
         "G03": tests + len(PROFILES) + len(column_checks.RULES) if tests else 0,
         "G04": ctx["tables"],
     }
@@ -87,7 +106,14 @@ def revalidate(db, key):
     if not verified(db, context) or context["release"] != key:
         raise ValueError("Evidencia de catálogo ausente o caducada")
     with closing(Catalog()) as client:
-        if contracts(db, client, write=False) != context["tables"] or not verified(db, context):
+        names = {name for name in cuts(db) if name.startswith("silver.")}
+        tables = {name: client.entity("tables", BASE + name) for name in sorted(names)}
+        observed = link_physical(db, client, tables, write=False)
+        if (
+            observed != required_counts(db, context)["G02"] - len(EDGES)
+            or contracts(db, client, write=False) != context["tables"]
+            or not verified(db, context)
+        ):
             raise ValueError("El catálogo cambió antes de certificar")
 
 

@@ -39,13 +39,13 @@ def token(client: dict) -> str:
     return response.json()["access_token"]
 
 
-def storage(credentials: dict, service: str = "s3"):
+def storage(credentials: dict, service: str = "s3", endpoint=None):
     import boto3
     from botocore.config import Config
 
     return boto3.client(
         service,
-        endpoint_url=STORAGE,
+        endpoint_url=STORAGE if endpoint is None else endpoint,
         region_name=REGION,
         aws_access_key_id=credentials["AccessKeyId"],
         aws_secret_access_key=credentials["SecretAccessKey"],

@@ -68,9 +68,16 @@ def storage(tmp_path):
                 capture_output=True,
                 timeout=5,
             ).returncode:
-                break
+                try:
+                    client.create_bucket(Bucket=staging.BUCKET)
+                except ClientError as exc:
+                    if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 503:
+                        raise
+                else:
+                    break
             time.sleep(1)
-        client.create_bucket(Bucket=staging.BUCKET)
+        else:
+            raise TimeoutError("RustFS no aceptó la creación del bucket del laboratorio")
         yield client
     finally:
         subprocess.run(["docker", "stop", "--timeout", "10", instance], check=True, timeout=60)

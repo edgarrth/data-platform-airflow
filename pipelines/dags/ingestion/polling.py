@@ -5,6 +5,7 @@ from datetime import timedelta
 import pendulum
 from airflow.sdk import Asset, Param, dag, get_current_context, task
 from airflow.timetables.interval import CronDataIntervalTimetable
+from pe.axiz.pipelines.demo_schedules import cron as demo_cron
 from pe.axiz.pipelines.taxonomy import tags
 
 
@@ -20,7 +21,9 @@ def build(code, dag_id, dataset, mode, cron):
 
     @dag(
         dag_id=dag_id,
-        schedule=CronDataIntervalTimetable(cron, timezone="America/Lima") if cron else None,
+        schedule=CronDataIntervalTimetable(demo_cron(cron, "*/2 * * * *"), timezone="America/Lima")
+        if cron
+        else None,
         start_date=pendulum.datetime(2026, 1, 1, tz="America/Lima"),
         catchup=False,
         max_active_runs=1,

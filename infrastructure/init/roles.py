@@ -11,7 +11,7 @@ PREVIEW_ROLES = ("preview_reader", "preview_audit_writer")
 def ensure_incident_roles(admin: psycopg.Connection) -> None:
     with admin.transaction():
         admin.execute("SELECT pg_advisory_xact_lock(hashtextextended('edep.quality.roles',0))")
-        for name in ("quality_steward", "quality_owner"):
+        for name in ("quality_steward", "quality_owner", "alert_operator"):
             flags = admin.execute(
                 """SELECT rolcanlogin OR rolsuper OR rolcreaterole OR rolcreatedb OR
                 rolreplication OR rolbypassrls OR EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)

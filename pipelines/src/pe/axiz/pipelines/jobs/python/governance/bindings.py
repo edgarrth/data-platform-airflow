@@ -2,7 +2,7 @@
 
 import re
 
-from .fields import COLUMNS, FACTS, SILVER
+from .fields import COLUMNS, FACTS, OUTCOME_TABLES, RISK_EVALUATION_MART, RISK_MARTS, SILVER
 from .ownership import assignment, ownership_changes, verify_assignment
 from .vocabulary import CLASSIFICATIONS, GLOSSARY, TERMS
 
@@ -42,9 +42,17 @@ TABLE_TERMS = {
     "settlement_reconciliation": "Conciliacion",
     "dispute_metrics": "Disputa",
     "merchant_directory": "Comercio",
+    RISK_EVALUATION_MART: "RendimientoModelo",
 }
 TABLE_TERMS.update({SILVER[k]: TABLE_TERMS[v] for k, v in FACTS.items()})
-RISK = set(SILVER.values()) | set(FACTS.values())
+for family, name in FACTS.items():
+    terms = (*OUTCOME_TABLES.get(family, ()), RISK_MARTS[family], family + "_risk_metrics")
+    TABLE_TERMS.update(dict.fromkeys(terms, TABLE_TERMS[name]))
+RISK = (
+    set(SILVER.values())
+    | set(FACTS.values())
+    | {name for tables in OUTCOME_TABLES.values() for name in tables}
+)
 LAYERS = {
     "gold": "Gold",
     "silver": "Silver",
@@ -181,7 +189,12 @@ def expected(layer, table, names):
     tags = [
         "EdepProteccion.Sintetico",
         "Layer." + LAYERS[layer],
-        "Purpose.Risk" if table in RISK else "Purpose.Payments",
+        "Purpose.Risk"
+        if table in RISK
+        or table in RISK_MARTS.values()
+        or table.endswith("_risk_metrics")
+        or table == RISK_EVALUATION_MART
+        else "Purpose.Payments",
         "Tier.Tier1" if any(critical_element(table, n) for n in result) else "Tier.Tier2",
         GLOSSARY + "." + TABLE_TERMS[table],
         *sensitivity(restricted),
