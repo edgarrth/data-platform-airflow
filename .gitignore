@@ -1,6 +1,7 @@
 /.env
 /.env.*
 !/.env.example
+!/infrastructure/versions.lock.env
 /.secrets/
 /artifacts/
 /.validation/
