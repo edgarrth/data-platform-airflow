@@ -1,11 +1,18 @@
 """Autoridad CDC, referencias según snapshot y validación de pagos y disputas."""
 
-import base64
-from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
 
 from pyspark.sql import functions as F
 
+from ..python.processing.conformance import (
+    Rejection,
+    calendar_day,
+    currency,
+    latest,
+    money,
+    token,
+    utc,
+)
 from . import sources
 
 
@@ -24,56 +31,42 @@ def read(spark, inputs, name):
     return spark.sql(f"SELECT * FROM lake.silver.{name} VERSION AS OF {snapshot}")
 
 
-def latest(rows, key):
-    seen = {}
-    for row in rows:
-        identity = row[key]
-        version = row["source_version"]
-        prior = seen.get(identity)
-        if not identity or version < 1:
-            raise ValueError("Identidad no válida")
-        if prior and prior["source_version"] == version and row != prior and not row.get("deleted"):
-            raise ValueError("Revisión contradictoria")
-        if (
-            not prior
-            or version > prior["source_version"]
-            or (version == prior["source_version"] and row.get("deleted"))
-        ):
-            seen[identity] = row
-    return [r for r in seen.values() if not r.get("deleted")]
-
-
-def amount(value):
-    if hasattr(value, "to_decimal"):
-        result = value.to_decimal()
-    else:
-        try:
-            result = Decimal(value)
-        except InvalidOperation:
-            result = Decimal(
-                int.from_bytes(base64.b64decode(value, validate=True), signed=True)
-            ).scaleb(-2)
-    if not result.is_finite() or result <= 0 or result != result.quantize(Decimal("0.01")):
-        raise ValueError("Importe no admitido")
-    return result
-
-
 def authorizations(spark, db, s3, inputs):
     rows = latest(sources.changes(db, s3, inputs, "authorizations"), "authorization_id")
     for item in rows:
-        item["amount"] = amount(item["amount"])
+        item["amount"] = money(item["amount"], item, binary=item.get("_decimal_binary", False))
+        item["currency"] = currency(item)
+        item["status"] = token(item["status"])
         if item["currency"] not in ("PEN", "USD") or item["status"] not in ("APPROVED", "DECLINED"):
-            raise ValueError("Contrato de autorización no válido")
-        item["occurred_at"] = datetime.fromisoformat(item["occurred_at"])
+            raise Rejection("INVALID_AUTHORIZATION", item)
+        item["occurred_at"] = utc(item["occurred_at"], item)
     df = spark.createDataFrame(
         rows,
         "authorization_id string,card_id string,merchant_id string,amount decimal(18,2),currency string,status string,occurred_at timestamp,source_version bigint",
     )
-    cards = read(spark, inputs, "cards").where("is_current").select("card_id", "customer_id")
-    merchants = read(spark, inputs, "merchants").where("is_current").select("merchant_id")
-    joined = df.join(cards, "card_id").join(merchants, "merchant_id")
-    if joined.count() != len(rows):
-        raise ValueError("Faltan referencias de tarjeta o comercio")
+    cards = read(spark, inputs, "cards").select(
+        "card_id",
+        "customer_id",
+        F.col("valid_from").alias("start_card"),
+        F.col("valid_to").alias("end_card"),
+    )
+    merchants = (
+        read(spark, inputs, "merchants")
+        .where("NOT deleted")
+        .select("merchant_id", "valid_from", "valid_to")
+    )
+    joined = (
+        df.join(cards, "card_id")
+        .join(merchants, "merchant_id")
+        .where(
+            "occurred_at>=start_card AND (end_card IS NULL OR occurred_at<end_card) AND occurred_at>=valid_from AND (valid_to IS NULL OR occurred_at<valid_to)"
+        )
+        .drop("valid_from", "valid_to", "start_card", "end_card")
+    )
+    if joined.count() != len(rows) or joined.select("authorization_id").distinct().count() != len(
+        rows
+    ):
+        raise Rejection("AUTHORIZATION_REFERENCE", {})
     return {"authorizations": (joined, "authorization_id")}
 
 
@@ -81,12 +74,16 @@ def payments(spark, db, s3, inputs):
     data = latest(sources.changes(db, s3, inputs, "payments"), "transaction_id")
     for row in data:
         row.update(
-            amount=amount(row["amount"]),
-            business_date=date.fromisoformat(row["business_date"]),
-            occurred_at=datetime.fromisoformat(row["occurred_at"]),
+            amount=money(row["amount"], row),
+            currency=currency(row),
+            status=token(row["status"]),
+            business_date=calendar_day(row),
+            occurred_at=utc(row["occurred_at"], row),
         )
+        if row["occurred_at"].astimezone(ZoneInfo("America/Lima")).date() != row["business_date"]:
+            raise Rejection("BUSINESS_DATE_MISMATCH", row)
         if row["schema_version"] != 1 or row["status"] not in ("CAPTURED", "REVERSED", "FAILED"):
-            raise ValueError("Pago incompatible")
+            raise Rejection("INVALID_PAYMENT", row)
     df = spark.createDataFrame(
         data,
         "event_id string,transaction_id string,authorization_id string,card_id string,merchant_id string,amount decimal(18,2),currency string,status string,business_date date,occurred_at timestamp,source_version bigint",
@@ -104,11 +101,16 @@ def payments(spark, db, s3, inputs):
             F.col("occurred_at").alias("approved_at"),
         )
     )
+    rates = read(spark, inputs, "fx_rates").where("target_currency='PEN' AND rate>0")
+    if rates.groupBy("currency", "business_date").count().where("count>1").take(1) or df.join(
+        rates, ["currency", "business_date"], "left_anti"
+    ).take(1):
+        raise Rejection("FX_CARDINALITY", {})
     joined = df.join(auth, ["authorization_id", "card_id", "merchant_id", "currency"])
     if joined.where("occurred_at>=approved_at").count() != len(data) or joined.select(
         "event_id"
     ).distinct().count() != len(data):
-        raise ValueError("Pago sin referencia válida o evento repetido")
+        raise Rejection("PAYMENT_REFERENCE", {})
     if (
         joined.where("status='CAPTURED'")
         .groupBy("authorization_id", "authorized_amount")
@@ -116,7 +118,7 @@ def payments(spark, db, s3, inputs):
         .where(F.col("sum(amount)") > F.col("authorized_amount"))
         .take(1)
     ):
-        raise ValueError("Capturas superiores a la autorización")
+        raise Rejection("OVER_CAPTURE", {})
     return {"payments": (joined, "transaction_id")}
 
 
@@ -125,7 +127,9 @@ def disputes(spark, db, s3, inputs):
     for row in data:
         row.update(
             dispute_id=str(row["_id"]),
-            amount=amount(row["amount"]),
+            amount=money(row["amount"], row),
+            currency=currency(row),
+            status=token(row["status"]),
             reason=row["details"]["reason"],
         )
     df = spark.createDataFrame(

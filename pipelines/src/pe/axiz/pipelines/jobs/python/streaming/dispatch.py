@@ -104,15 +104,38 @@ def claim(db, windows, owner):
     with db.transaction():
         for item in windows:
             row = db.execute(
-                """UPDATE control.transport_outbox SET owner=%s,claimed_at=clock_timestamp()
+                """UPDATE control.transport_outbox
+              SET owner=%s,claimed_at=clock_timestamp(),claim_epoch=claim_epoch+1
               WHERE window_id=%s AND dispatched_at IS NULL AND quarantined_at IS NULL
                 AND (owner IS NULL OR owner=%s OR claimed_at<clock_timestamp()-interval '5 minutes')
-              RETURNING window_id""",
+              RETURNING claim_epoch""",
                 (owner, item["window_id"], owner),
             ).fetchone()
             if row:
-                result.append({**item, "asset": asset(item["dataset"])})
+                result.append({**item, "asset": asset(item["dataset"]), "claim_epoch": row[0]})
     return result
+
+
+def claim_epoch(item):
+    token = item.get("claim_epoch")
+    if type(token) is not int or token < 1:
+        raise ValueError("El intento no tiene una versión de reserva vigente")
+    return token
+
+
+def renew_claim(db, items, owner):
+    with db.transaction():
+        for item in items:
+            row = db.execute(
+                """UPDATE control.transport_outbox SET claimed_at=clock_timestamp()
+                WHERE window_id=%s AND owner=%s AND claim_epoch=%s
+                  AND dispatched_at IS NULL AND quarantined_at IS NULL
+                  AND claimed_at>=clock_timestamp()-interval '5 minutes'
+                RETURNING window_id""",
+                (item["window_id"], owner, claim_epoch(item)),
+            ).fetchone()
+            if not row:
+                raise ValueError("Reserva vencida o sustituida antes de emitir")
 
 
 def acknowledge(db, items, owner):
@@ -120,8 +143,10 @@ def acknowledge(db, items, owner):
         for item in items:
             row = db.execute(
                 """UPDATE control.transport_outbox SET dispatched_at=coalesce(dispatched_at,clock_timestamp())
-                WHERE window_id=%s AND owner=%s RETURNING window_id""",
-                (item["window_id"], owner),
+                WHERE window_id=%s AND owner=%s AND claim_epoch=%s AND quarantined_at IS NULL
+                  AND (dispatched_at IS NOT NULL OR claimed_at>=clock_timestamp()-interval '5 minutes')
+                RETURNING window_id""",
+                (item["window_id"], owner, claim_epoch(item)),
             ).fetchone()
             if not row:
                 raise ValueError("Claim sustituido antes de confirmar la emisión")

@@ -1,7 +1,8 @@
-"""P26. Proyección sin activar de los doce snapshots previamente verificados."""
+"""P26. Proyección sin activar de los snapshots verificados."""
 
 from pyspark.sql import functions as F
 
+from ..python.governance.fields import RISK_EVALUATION_MART
 from ..python.governance.gate import resolve, verified
 from ..python.processing.plans import digest
 from . import runtime
@@ -63,11 +64,17 @@ def stage(release):
         ctx = resolve(db)
         if not verified(db, ctx) or ctx["release"] != str(release):
             raise ValueError("Falta gobierno verificable")
-        snapshots, counts, report = db.execute(
-            "SELECT snapshots,counts,verification FROM control.gold_candidate WHERE release_id=%s",
+        snapshots, counts, report, inputs = db.execute(
+            "SELECT snapshots,counts,verification,silver FROM control.gold_candidate WHERE release_id=%s",
             (release,),
         ).fetchone()
-        if not report.get("passed") or snapshots.keys() != {**DIMENSIONS, **FACTS, **MARTS}.keys():
+        risk = inputs.get("risk_history", {}).get("marts", {})
+        measured = {RISK_EVALUATION_MART} if inputs.get("risk_evaluation") else set()
+        if (
+            not report.get("passed")
+            or set(snapshots) != (set(DIMENSIONS) | set(FACTS) | set(MARTS) | set(risk) | measured)
+            or {name: snapshots[name] for name in risk} != risk
+        ):
             raise ValueError("Contrato Gold no válido")
         with target.transaction():
             target.execute("SELECT pg_advisory_xact_lock(hashtextextended('edep.gold.stage',0))")

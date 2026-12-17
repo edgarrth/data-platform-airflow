@@ -1,4 +1,4 @@
-"""Prueba del recorrido REST → Airflow P08 → Bronze con servicios reales y aislados."""
+"""Prueba del recorrido desde la API REST a Bronze mediante Airflow P08 con servicios reales y aislados."""
 
 import json
 import os

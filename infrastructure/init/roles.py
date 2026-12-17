@@ -8,6 +8,22 @@ from psycopg import sql
 PREVIEW_ROLES = ("preview_reader", "preview_audit_writer")
 
 
+def ensure_incident_roles(admin: psycopg.Connection) -> None:
+    with admin.transaction():
+        admin.execute("SELECT pg_advisory_xact_lock(hashtextextended('edep.quality.roles',0))")
+        for name in ("quality_steward", "quality_owner", "alert_operator"):
+            flags = admin.execute(
+                """SELECT rolcanlogin OR rolsuper OR rolcreaterole OR rolcreatedb OR
+                rolreplication OR rolbypassrls OR EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
+                FROM pg_roles r WHERE rolname=%s""",
+                (name,),
+            ).fetchone()
+            if flags is None:
+                admin.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(name)))
+            elif flags[0]:
+                raise PermissionError("Rol de incidentes incompatible " + name)
+
+
 def ensure_preview_roles(admin: psycopg.Connection, passwords: Mapping[str, str]) -> None:
     with admin.transaction():
         admin.execute("SELECT pg_advisory_xact_lock(hashtextextended('edep.preview.roles', 0))")

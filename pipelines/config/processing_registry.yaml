@@ -697,6 +697,7 @@ dags:
   - batch
   engine:
   - python
+  - spark
   - postgresql
   trigger_type:
   - cron

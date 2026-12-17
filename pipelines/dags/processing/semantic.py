@@ -62,13 +62,13 @@ def model_build():
 
     @task(outlets=[CANDIDATE])
     def publish_candidate_manifest(key, metrics, tests):
-        from pe.axiz.pipelines.jobs.python.semantic.catalog import inspect
+        from pe.axiz.pipelines.jobs.python.semantic.catalog import inspect, release_views
         from pe.axiz.pipelines.jobs.python.semantic.release import certify, connection
 
         if not metrics:
             raise ValueError("Faltan pruebas semánticas")
         with connection() as db:
-            certify(db, key, tests, inspect(key, publish=True))
+            certify(db, key, tests, inspect(key, publish=True, selection=release_views(db, key)))
         get_current_context()["outlet_events"][CANDIDATE].extra = {"release_id": key}
         return key
 
@@ -89,23 +89,37 @@ def publication():
     def resolve_candidate():
         from pe.axiz.pipelines.jobs.python.semantic.release import connection, verify
 
+        conf = get_current_context()["dag_run"].conf or {}
+        if conf:
+            from pe.axiz.pipelines.jobs.python.semantic.rollback import request
+
+            return request(conf)[1]
         with connection() as db:
             return verify(db, validated=True)[0]
 
     @task
     def verify_freshness_and_metadata(key):
-        from pe.axiz.pipelines.jobs.python.semantic.catalog import inspect
+        from pe.axiz.pipelines.jobs.python.semantic.catalog import inspect, release_views
         from pe.axiz.pipelines.jobs.python.semantic.release import connection, verify
 
+        conf = get_current_context()["dag_run"].conf or {}
         with connection() as db:
+            if conf:
+                current = conf["expected"]
+                return inspect(current, active=True, selection=release_views(db, current))
             verify(db, key, True)
-        return inspect(key)
+            return inspect(key, selection=release_views(db, key))
 
     @task
     def activate_semantic_release(key, refs):
         from pe.axiz.pipelines.jobs.python.semantic.release import activate, connection
 
         with connection() as db:
+            ctx = get_current_context()
+            if ctx["dag_run"].conf:
+                from pe.axiz.pipelines.jobs.python.semantic.rollback import rollback
+
+                return rollback(db, ctx["dag_run"].conf, ctx["run_id"], refs)
             return activate(db, key, refs)
 
     @task

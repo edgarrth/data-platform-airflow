@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from ..processing.plans import digest
 from .guard import check
-from .model import MODEL_VERSION, VIEWS
+from .model import MODEL_VERSION, RISK_VIEWS, VIEWS, views_for
 
 METRICS = {
     "authorization_approval_rate": (
@@ -68,6 +68,53 @@ GRAINS = {
     "average_merchant_daily_volume_lod": ("currency",),
     "currency_period_volume_lod": ("currency",),
 }
+RISK_PREDICTIVE_GRAIN = (
+    "model_version",
+    "inference_channel",
+    "horizon_days",
+    "cohort_date",
+    "cohort_end",
+)
+RISK_PREDICTIVE = {
+    "credit_exposure_weighted_pd": (
+        "credit_risk_metrics",
+        "max(weighted_probability)",
+        "proporción",
+    ),
+    "credit_expected_loss": ("credit_risk_metrics", "sum(expected_loss)", "moneda sintética"),
+    "confirmed_fraud_amount_detected": (
+        "fraud_risk_metrics",
+        "sum(fraud_amount_detected)",
+        "moneda sintética",
+    ),
+    "confirmed_fraud_amount_missed": (
+        "fraud_risk_metrics",
+        "sum(fraud_amount_missed)",
+        "moneda sintética",
+    ),
+    "fraud_false_positive_rate": ("fraud_risk_metrics", "max(fpr)", "proporción"),
+    "merchant_expected_loss": ("merchant_risk_metrics", "sum(expected_loss)", "moneda sintética"),
+}
+RISK_OBSERVED = {
+    "credit_observed_default_rate": (
+        "credit_risk_metrics",
+        "sum(adverse_outcomes)/nullif(sum(mature_observations),0)",
+        "proporción",
+    ),
+    "merchant_cohort_exposure": ("merchant_risk_metrics", "sum(exposure)", "moneda sintética"),
+    "merchant_cohort_exposure_at_risk": (
+        "merchant_risk_metrics",
+        "sum(exposure_at_risk)",
+        "moneda sintética",
+    ),
+}
+RISK_GRAINS = {
+    **dict.fromkeys(RISK_PREDICTIVE, RISK_PREDICTIVE_GRAIN),
+    "credit_observed_default_rate": ("horizon_days", "cohort_date"),
+    "merchant_cohort_exposure": ("merchant_category", "horizon_days", "cohort_date"),
+    "merchant_cohort_exposure_at_risk": ("merchant_category", "horizon_days", "cohort_date"),
+}
+ALL_METRICS = {**METRICS, **RISK_PREDICTIVE, **RISK_OBSERVED}
 
 
 @dataclass(frozen=True)
@@ -82,14 +129,18 @@ class Intent:
 
 
 def list_metrics():
-    return {k: {"view": v[0], "unit": v[2]} for k, v in METRICS.items()}
+    return {k: {"view": v[0], "unit": v[2]} for k, v in ALL_METRICS.items()}
+
+
+def default_grain(metric):
+    return GRAINS.get(metric) or RISK_GRAINS.get(metric) or ("currency",)
 
 
 def list_dimensions(metric):
-    if metric not in METRICS:
+    if metric not in ALL_METRICS:
         raise ValueError("UNKNOWN_METRIC")
-    if metric in GRAINS:
-        return GRAINS[metric]
+    if metric in GRAINS or metric in RISK_GRAINS:
+        return default_grain(metric)
     return tuple(
         k
         for k in VIEWS[METRICS[metric][0]][1]
@@ -120,21 +171,27 @@ def validate(intent, principal):
         raise ValueError("QUERY_BUDGET_EXCEEDED")
     if intent.currency not in ("PEN", "USD", None):
         raise ValueError("INVALID_PARAMETER")
-    if not intent.currency and "currency" not in intent.dimensions:
+    risk = intent.metric in RISK_GRAINS
+    if risk and intent.currency is not None:
+        raise ValueError("INVALID_PARAMETER")
+    if not risk and not intent.currency and "currency" not in intent.dimensions:
         raise ValueError("AMBIGUOUS_CURRENCY")
     if set(intent.dimensions) - set(allowed) or len(set(intent.dimensions)) != len(
         intent.dimensions
     ):
         raise ValueError("UNSUPPORTED_DIMENSION")
-    if intent.metric in GRAINS and intent.dimensions != allowed:
+    if (intent.metric in GRAINS or risk) and intent.dimensions != allowed:
         raise ValueError("UNSUPPORTED_GRAIN")
-    return METRICS[intent.metric]
+    return ALL_METRICS[intent.metric]
 
 
 def compile(intent, principal):
     view, expr, _ = validate(intent, principal)
     fields = ["date_trunc('month',business_date)" if k == "month" else k for k in intent.dimensions]
-    day = "capture_cohort_date" if view == "dispute_metrics" else "business_date"
+    day = {
+        "dispute_metrics": "capture_cohort_date",
+        **dict.fromkeys(RISK_VIEWS, "cohort_date"),
+    }.get(view, "business_date")
     start = (
         intent.end - timedelta(days=1)
         if intent.metric == "period_end_active_merchants"
@@ -147,6 +204,12 @@ def compile(intent, principal):
         filters.append("currency=$3")
     if view == "payment_activity":
         filters.append("payment_status='CAPTURED'")
+    if intent.metric in RISK_GRAINS:
+        filters.append(
+            "model_version IS NOT NULL"
+            if intent.metric in RISK_PREDICTIVE
+            else "model_version IS NULL"
+        )
     sql = (
         "SELECT "
         + ",".join([*fields, expr + " AS value"])
@@ -183,16 +246,6 @@ def describe_model(db):
     return row[2]
 
 
-def resolve_values(db, value):
-    if type(value) is not str or not 1 <= len(value) <= 48 or not value.replace(" ", "").isalnum():
-        raise ValueError("INVALID_PARAMETER")
-    return db.execute(
-        """SELECT merchant_id,merchant_label FROM semantic.merchant_directory
-     WHERE merchant_id=%s OR merchant_label ILIKE %s ORDER BY merchant_id LIMIT 20""",
-        (value, value + "%"),
-    ).fetchall()
-
-
 def explain(intent, principal):
     sql, args = compile(intent, principal)
     return dict(sql=sql, parameters=[type(v).__name__ for v in args], grain=intent.dimensions)
@@ -215,6 +268,17 @@ def execute(db, intent, principal):
         context = describe_model(db)
         if context["semantic_release_id"] != intent.release:
             raise ValueError("STALE_RELEASE")
+        if intent.metric in RISK_GRAINS:
+            frozen = context["snapshot_ids"]
+            selected = {
+                name: spec for name, spec in views_for(frozen).items() if name in RISK_VIEWS
+            }
+            if (
+                ALL_METRICS[intent.metric][0] not in selected
+                or (intent.metric in RISK_PREDICTIVE and "mart_risk_model_metrics" not in frozen)
+                or context.get("risk_contract_sha256") != digest(selected).hex()
+            ):
+                raise ValueError("INCOMPLETE_COVERAGE")
         if intent.metric in (
             "captured_volume_rolling_7d",
             "period_end_active_merchants",

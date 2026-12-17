@@ -48,14 +48,17 @@ def postgres():
             "-ec",
             """initdb --auth-local=trust --auth-host=reject -D "$PGDATA" >/dev/null
             pg_ctl -D "$PGDATA" -o '-k /socket -c listen_addresses= -c shared_buffers=16MB' -l /tmp/postgres.log -w start
+            touch /socket/ready
             cat >/dev/null
             pg_ctl -D "$PGDATA" -m fast -w stop""",
         ]
         with subprocess.Popen(command, stdin=subprocess.PIPE) as server:
-            for _ in range(200):
-                if (shared / ".s.PGSQL.5432").exists() or server.poll() is not None:
+            for _ in range(900):
+                if (shared / "ready").exists() or server.poll() is not None:
                     break
                 time.sleep(0.1)
+            if not (shared / "ready").exists():
+                raise RuntimeError("PostgreSQL aislado no terminó el arranque")
             with psycopg.connect(
                 host=str(shared), user="postgres", dbname="postgres", autocommit=True
             ) as db:
@@ -177,6 +180,14 @@ def test_restart_from_savepoint(db, monkeypatch):
     restored = run(approve(db, "START", 1))
     assert restored["generation"] == 2 and restored["job_id"] != first["job_id"]
     assert submissions == [None, saved[0]]
+    with pytest.raises(ValueError, match="procedencia"):
+        release.verified_savepoint(db, KEY, 1, "PENDING_MODEL", saved[0] + "x")
+    with pytest.raises(ValueError, match="procedencia"):
+        release.verified_savepoint(db, KEY, 1, str(uuid4()), saved[0])
+    reverted = run(approve(db, "ROLLBACK", 2))
+    assert reverted["generation"] == 3
+    assert reverted["restore_path"] == saved[0] == submissions[-1]
+    assert len(saved) == 2 and saved[0] != saved[1]
     assert len(live) == 1
     with pytest.raises(ValueError, match="obsoleta"):
         release.acquire(db, approve(db, STOP, 1), "stale")
@@ -224,3 +235,127 @@ def test_monotone_checkpoint(db):
     assert update(6) == update(9, generation=1) == update(12, key="0" * 32) == latest
     release.acquire(db, approve(db, STOP, 2), "stop")
     assert update(13) == latest
+
+
+def test_prediction_index_is_cumulative(postgres):
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
+    from itertools import permutations
+
+    from pe.axiz.pipelines.jobs.python.streaming import predictions
+
+    with postgres.transaction(force_rollback=True):
+        postgres.execute("""CREATE SCHEMA ml_control;
+        CREATE TABLE ml_control.candidate(candidate_id uuid PRIMARY KEY);
+        CREATE TABLE ml_control.dataset(dataset_id uuid PRIMARY KEY);
+        CREATE TABLE ml_control.prediction(prediction_id text,revision bigint,candidate_id uuid,decision text,score float,batch_id uuid);
+        CREATE TABLE ml_control.batch_manifest(batch_id uuid,decision_at timestamptz);
+        CREATE TABLE ml_control.batch_commit(batch_id uuid,snapshot_id bigint);
+        CREATE TABLE control.risk_publication(window_id uuid,owner text,gold_snapshot_id bigint);
+        CREATE TABLE control.stream_delivery(generation uuid,topic text,partition_id int,kafka_offset bigint,window_id uuid,
+            PRIMARY KEY(generation,topic,partition_id,kafka_offset))""")
+        postgres.execute((DDL.parent / "V0033__prediction_index.sql").read_text())
+        postgres.execute((DDL.parent / "V0044__realtime_prediction_observations.sql").read_text())
+        key = uuid4()
+        postgres.execute("INSERT INTO ml_control.candidate VALUES (%s)", (key,))
+        generation = uuid4()
+        offset = 0
+        stamp = datetime.now(UTC)
+
+        def add(pid, number, decision="REVIEW", proof=b"a" * 32, partition=0):
+            nonlocal offset
+            offset += 1
+            position = (generation, "risk.predictions.v1", partition, offset)
+            postgres.execute(
+                "INSERT INTO control.stream_delivery VALUES(%s,%s,%s,%s,%s)", (*position, uuid4())
+            )
+            return (
+                *position,
+                pid,
+                1,
+                key,
+                stamp,
+                decision,
+                Decimal(number),
+                proof,
+                predictions.POLICY,
+            )
+
+        def outcome(pid):
+            return postgres.execute(
+                "SELECT status,score,deliveries FROM ml_control.model_prediction_index WHERE prediction_id=%s",
+                (pid,),
+            ).fetchone()
+
+        for index, values in enumerate(permutations(["0.6", "0.6000000009", "0.6000000018"])):
+            pid = f"{index:064x}"
+            for value in values:
+                row = add(pid, value)
+                predictions.register(postgres, [row], [])
+                predictions.register(postgres, [row], [])
+            assert outcome(pid) == ("DISPUTED", None, 3)
+        pid = "a" * 64
+        low = add(pid, "0.6")
+        high = add(pid, "0.600000001")
+        predictions.register(postgres, [high, low, add(pid, "0.6000000001", partition=1)], [])
+        assert outcome(pid) == ("REVIEW", Decimal("0.6"), 3)
+        predictions.register(postgres, [add(pid, "0.6", proof=b"b" * 32)], [])
+        assert outcome(pid) == ("DISPUTED", None, 4)
+        for index, pair in enumerate(permutations([("0.4999999999", "PASS"), ("0.5", "REVIEW")])):
+            pid = f"{index + 10:064x}"
+            predictions.register(postgres, [add(pid, *item) for item in pair], [])
+            assert outcome(pid) == ("DISPUTED", None, 2)
+
+        dataset = uuid4()
+        postgres.execute("INSERT INTO ml_control.dataset VALUES (%s)", (dataset,))
+        postgres.execute("""
+            GRANT USAGE ON SCHEMA ml_control TO ingest;
+            GRANT SELECT ON ALL TABLES IN SCHEMA ml_control TO ingest;
+            GRANT SELECT ON control.stream_delivery,control.risk_publication TO ingest;
+            GRANT INSERT ON ml_control.prediction_delivery,ml_control.prediction_observation TO ingest;
+        """)
+        event = dict(
+            score=0.6,
+            transaction_id="fixture-transaction",
+            feature_snapshot_id=str(dataset),
+            feature_hash="d" * 64,
+            feature_event_time=(stamp - timedelta(hours=2)).isoformat(),
+            available_at=(stamp - timedelta(hours=1)).isoformat(),
+        )
+        row = add("e" * 64, "0.6")
+        reference = predictions.observation(row[:4], event, row[-2])
+        with postgres.transaction():
+            postgres.execute("SET LOCAL ROLE ingest")
+            predictions.register(postgres, [row], [], [reference])
+            predictions.register(postgres, [row], [], [reference])
+            postgres.execute("RESET ROLE")
+        assert postgres.execute("""
+            SELECT encode(entity_key,'hex'),feature_snapshot_id,encode(feature_sha256,'hex')
+            FROM ml_control.prediction_observation
+        """).fetchall() == [(reference["entity_key"], dataset, event["feature_hash"])]
+        with pytest.raises(ValueError, match="observación comprometida"), postgres.transaction():
+            postgres.execute("SET LOCAL ROLE ingest")
+            predictions.register(postgres, [row], [], [dict(reference, entity_key="f" * 64)])
+        future = add("f" * 64, "0.6")
+        proof = predictions.observation(
+            future[:4],
+            dict(event, available_at=(stamp + timedelta(seconds=1)).isoformat()),
+            future[-2],
+        )
+        with pytest.raises(ValueError, match="observación comprometida"), postgres.transaction():
+            postgres.execute("SET LOCAL ROLE ingest")
+            predictions.register(postgres, [future], [], [proof])
+        assert outcome("f" * 64) is None
+
+
+def test_replayed_score_identity_is_independent_from_delivery_metadata():
+    from pe.axiz.pipelines.jobs.python.streaming.predictions import signature
+
+    event = dict(
+        score=0.3, generation=1, emitted_at="early", decision="PASS", feature_hash="a" * 64
+    )
+    assert signature(event) == signature(
+        dict(event, score=0.3000000001, generation=2, emitted_at="later")
+    )
+    assert signature(event) != signature(dict(event, decision="REVIEW"))
+    assert signature(event) != signature(dict(event, feature_hash="b" * 64))

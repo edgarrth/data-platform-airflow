@@ -10,3 +10,4 @@ kafka kafka-clients-3.9.1.jar 7568b998572d256f0b7bc0afdc1b7a2588b8b08415c62ce314
 kafka commons-pool2-2.12.1.jar 5273c8bc8c0dca2211175c0d27efbd7228efae99689aac001a8e1ef8e872e9ef https://repo.maven.apache.org/maven2/org/apache/commons/commons-pool2/2.12.1/commons-pool2-2.12.1.jar
 flink flink-sql-connector-kafka-5.1.0-2.3.jar 08630bfc4bf1e82cf8d65fbdb04a97967216fc44acd4215708f9a5256fd2928a https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/5.1.0-2.3/flink-sql-connector-kafka-5.1.0-2.3.jar
 flink zstd-jni-1.5.7-6.jar 8d6feb1da335f3ab13c584c613e23c7b3c61b392e37956872057baf8f0ca1d6f https://repo.maven.apache.org/maven2/com/github/luben/zstd-jni/1.5.7-6/zstd-jni-1.5.7-6.jar
+openlineage openlineage-spark_2.13-1.55.0.jar da278ffadc9c43b063169d3991890a97924d5bb1d21954c65e2fe785dd373d70 https://repo.maven.apache.org/maven2/io/openlineage/openlineage-spark_2.13/1.55.0/openlineage-spark_2.13-1.55.0.jar

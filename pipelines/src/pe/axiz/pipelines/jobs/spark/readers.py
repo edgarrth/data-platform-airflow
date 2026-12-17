@@ -10,12 +10,11 @@ from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
-import duckdb
 import requests
 
 from ..python.processing.plans import digest
 from . import runtime
-from .lab import FIELDS, fingerprint, save
+from .lab import FIELDS, fingerprint, save, totals_by_currency
 
 URL = "http://polaris:8181/api/catalog"
 ENDPOINT = "http://rustfs:9000"
@@ -97,6 +96,8 @@ def inspect(a, keys):
 
 
 def read(run, process):
+    import duckdb
+
     with runtime.control() as db:
         db.execute("SELECT pg_advisory_lock(hashtextextended(%s,0))", (str(run),))
         if db.execute(
@@ -158,6 +159,8 @@ def read(run, process):
                     result[fmt] = dict(
                         duckdb_seconds=measures,
                         rows=len(rows),
+                        totals=totals_by_currency(rows),
+                        checksum=fingerprint(rows),
                         plan=conn.execute("EXPLAIN " + query, args).fetchone()[1][:1800],
                     )
                 result.update(

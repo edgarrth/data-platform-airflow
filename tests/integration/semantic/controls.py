@@ -7,7 +7,12 @@ from decimal import Decimal
 
 import pytest
 from pe.axiz.pipelines.jobs.python.processing.delivery import Conflict, encode, matches, transfer
-from pe.axiz.pipelines.jobs.python.semantic.engine import GRAINS, METRICS, Intent, compile
+from pe.axiz.pipelines.jobs.python.semantic.engine import (
+    ALL_METRICS,
+    Intent,
+    compile,
+    default_grain,
+)
 from pe.axiz.pipelines.jobs.python.semantic.guard import check
 
 BASE = " FROM semantic.payment_activity "
@@ -43,11 +48,11 @@ def test_denied(sql):
         check(sql)
 
 
-@pytest.mark.parametrize("metric", METRICS)
+@pytest.mark.parametrize("metric", ALL_METRICS)
 def test_guard(metric):
-    query = Intent(metric, *DATES, GRAINS.get(metric, ("currency",)))
+    query = Intent(metric, *DATES, default_grain(metric))
     sql, args = compile(query, ROLE)
-    assert check(sql) == METRICS[metric][0]
+    assert check(sql) == ALL_METRICS[metric][0]
     assert str(args[0]) not in sql and "$1" in sql
     with pytest.raises(PermissionError):
         compile(query, "anonymous")

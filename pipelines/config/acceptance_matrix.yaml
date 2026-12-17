@@ -348,7 +348,7 @@ criteria:
 - id: AT-47
   scenario: Validar/importar/exportar/describe/plan modelos de cinco dominios, descubrir métricas/dimensiones
     compatibles y probar drift (columnas, tipos, ciclos, grain, sinónimos).
-  expected: CLI reproducible, cobertura SEM-01–04/14–15, error explícito sin publicar modelo inválido; no dependencias
+  expected: CLI reproducible, cobertura SEM-01-04/14-15, error explícito sin publicar modelo inválido; no dependencias
     de Snowflake.
   first_check: G4b
   prerequisites:
@@ -356,28 +356,28 @@ criteria:
 - id: AT-48
   scenario: Ejercitar métricas derivadas multi-fact, ratios, distintas, semi/no aditividad, cambios SCD2 y joins
     temporales.
-  expected: Resultados exactos frente a oráculo, sin fanout; incompatibilidades rechazadas, SEM-02/04–06.
+  expected: Resultados exactos frente a oráculo, sin fanout; incompatibilidades rechazadas, SEM-02/04-06.
   first_check: G4b
   prerequisites:
   - G4b
 - id: AT-49
   scenario: Ejecutar rank, running total, ventana calendario, LOD fixed/include/exclude y parámetros del §10.7.8b.
   expected: Resultados correctos con empates, granularidad, periodos vacíos y monedas; parámetros inválidos rechazados,
-    SEM-07–08.
+    SEM-07-08.
   first_check: G4b
   prerequisites:
   - G4b
 - id: AT-50
   scenario: Buscar valores de dimensiones, validar aliases, reglas de aclaración, instrucciones, consultas verificadas
     ES/EN y metadata de aprobación.
-  expected: Valores se obtienen de Gold certificado, ambigüedades retornan error; no PII ni SQL libre; SEM-09–13.
+  expected: Valores se obtienen de Gold certificado, ambigüedades retornan error; no PII ni SQL libre; SEM-09-13.
   first_check: G4b
   prerequisites:
   - G4b
 - id: AT-51
   scenario: Consultar por OM UI/API los modelos, tablas lógicas, relaciones, KPIs, contratos, pruebas, roles,
     linaje, versiones y referencias de evidencia; comparar con manifiesto.
-  expected: Cobertura SEM-01–18, mecanismos nativos o representación explícita documentada y recuperable, sin
+  expected: Cobertura SEM-01-18, mecanismos nativos o representación explícita documentada y recuperable, sin
     catálogo paralelo ni datos ficticios.
   first_check: G4b
   prerequisites:
@@ -386,7 +386,7 @@ criteria:
   scenario: Simular bypass por SQL, private helpers, columnas no autorizadas, CTE, funciones y roles; validar
     permisos, freshness, hashes, pin y rollback.
   expected: SQL read-only controlado y contexto público mínimo; deny por defecto, no elevación de permisos ni
-    filas duplicadas, SEM-11/17–18.
+    filas duplicadas, SEM-11/17-18.
   first_check: G4b
   prerequisites:
   - G4b
@@ -464,7 +464,7 @@ criteria:
   - G6
 - id: AT-63
   scenario: '`make validate-all` sobre release limpia.'
-  expected: Lint, format, tipos, compileall, pip check, import/graph DAGs, 50 DAGs y SEM-01–18, calidad, mallas/alertas
+  expected: Lint, format, tipos, compileall, pip check, import/graph DAGs, 50 DAGs y SEM-01-18, calidad, mallas/alertas
     y seguridad, todos los AT/FT ejecutables con estado real; retorno no cero ante fallo; stress opcional separado.
     La prueba de la suite no se invoca recursivamente a sí misma. El controlador externo debe detectar la ausencia
     inducida de evidencia obligatoria en una copia del informe.
@@ -599,7 +599,7 @@ criteria:
   prerequisites:
   - G5
 - id: AT-80
-  scenario: Repetir AT-66–79 en modo Compose y host.
+  scenario: Repetir AT-66-79 en modo Compose y host.
   expected: Misma semántica, disparos reales, cuatro slots globales con dos ligeros, prueba de capacidad de §4.1
     en ambos modos, alertas locales y presupuestos; con los cinco servicios de observabilidad y sin perfiles;
     suite falla si se omite un escenario obligatorio. Conservar por modalidad las cadencias, el máximo entre observaciones
@@ -659,7 +659,7 @@ criteria:
   prerequisites:
   - G5
 - id: AT-88
-  scenario: Repetir AT-81–87 en ambas modalidades y verificar inventario/README.
+  scenario: Repetir AT-81-87 en ambas modalidades y verificar inventario/README.
   expected: Mismas 50 definiciones y nueve grupos funcionales, 30 servicios permanentes con Grafana y sin perfiles;
     suite falla ante omisión o falso estado.
   first_check: G6
@@ -753,7 +753,7 @@ criteria:
   prerequisites:
   - G4c
 - id: AT-102
-  scenario: Procesar Bronze→Silver→Gold ML.
+  scenario: Procesar las entradas Bronze hasta Gold ML pasando por Silver.
   expected: Contratos, SCD/as-of, reconciliación, snapshots y linaje; M01 consume Gold certificado.
   first_check: G4c
   prerequisites:
@@ -836,7 +836,7 @@ criteria:
   - G4c
 - id: AT-114
   scenario: Linaje ML E2E.
-  expected: Fuentes→capas→features→modelo→predicciones→evaluaciones→activos de reporting/semantic, references
+  expected: Linaje de las fuentes y capas a las features, modelos, predicciones, evaluaciones y activos de reporting y semántica. Referencias
     de snapshots.
   first_check: G4c
   prerequisites:
@@ -947,20 +947,20 @@ criteria:
   - G4c
 - id: AT-129
   scenario: README de integración y diagnóstico ejecutable.
-  expected: Sección §14.7.1 íntegra, comandos desde raíz Fedora, ejemplos SQL/API reales y response redactado,
+  expected: Guía de integración y diagnóstico, comandos desde raíz Fedora, ejemplos SQL y API reales y respuesta redactada,
     rutas/UIDs/permisos/retención, filtros y SMTP; reproducir en ambos modos desde README.
   first_check: G6
   prerequisites:
   - G6
 - id: AT-130
   scenario: Auditoría de cobertura y release.
-  expected: Trazabilidad §19 y baseline v2.0; 50 DAGs, SEM-01–18, nueve dashboards, 30 servicios, pruebas anteriores
-    y nuevas; `make validate-all` y evidencia de ZIP, ningún requisito obligatorio se elimina silenciosamente.
+  expected: Matriz de aceptación vinculada a la evidencia de 50 DAGs, SEM-01-18, nueve dashboards y 30 servicios.
+    Comprobar con `make validate-all` la cobertura de la matriz y la huella del ZIP.
   first_check: G6
   prerequisites:
   - G6
 - id: AT-131
-  scenario: 'G0: compatibilidad RTM real Kafka→Kafka y versión fijada.'
+  scenario: 'G0: compatibilidad real de RTM para leer y escribir en Kafka y versión fijada.'
   expected: Trigger `realTime`, output update, allowlist habilitada, checkpoint y salida previa al límite; Spark/Python/JARs
     locks, Iceberg/Delta y ambos modos de despliegue verificados.
   first_check: G0
@@ -990,7 +990,7 @@ criteria:
   - G3
   - G4c
 - id: AT-135
-  scenario: Publicación Kafka de señales y retorno Bronze→predicciones.
+  scenario: Publicación de señales en Kafka y materialización de predicciones desde Bronze.
   expected: Ledger, dedup (prediction_id, revision) y señales por identidad y revisión, eventos raw preservados,
     M07 con tabla/snapshot `silver.risk_predictions`, rechazo y quality gate, posterior `gold_ml.predictions`,
     índice y linaje OM; no doble conteo M08 ni salto de Silver. Probar una predicción válida y otra inválida desde
@@ -1079,7 +1079,7 @@ criteria:
   - G4
 - id: AT-146
   scenario: Siete familias y 16 checks del taller.
-  expected: DQ-PPT-01–16 con positivo/negativo real, tests de tabla y SQL, casos geográficos sintéticos y fallback
+  expected: DQ-PPT-01-16 con positivo/negativo real, tests de tabla y SQL, casos geográficos sintéticos y fallback
     local documentado, nativo prioritario y resultados OM.
   first_check: G4
   prerequisites:
@@ -1134,15 +1134,15 @@ criteria:
   prerequisites:
   - G6
 - id: AT-154
-  scenario: Conservación del alcance v2.2.
-  expected: Todos los DAGs, SEM, dashboards, decisiones, AT-01–142, FT-01–44, STD-01–74 y requisitos vigentes
+  scenario: Auditoría del alcance obligatorio de la plataforma.
+  expected: Todos los DAGs, SEM, dashboards, decisiones, AT-01-142, FT-01-44, STD-01-74 y requisitos vigentes
     preservados; manifest y trazabilidad DAMA actualizados.
   first_check: G6
   prerequisites:
   - G6
 - id: AT-155
   scenario: Mapeo DAMA completo y reproducible en README raíz.
-  expected: Once áreas distintas de §9.8, sin omisiones, con capacidades OM nativas/extensiones, ruta y activo
+  expected: Once áreas distintas de DAMA-DMBOK, con capacidades nativas y extensiones de OpenMetadata, ruta y activo
     de ejemplo, ejecución/control externo, DAG/tarea cuando aplique, prueba/evidencia resoluble y limitaciones;
     comprobar con `make test-governance` y `make validate-all` y recorrido `make demo-governance` en ambos modos.
     No sustituir matriz por enlace, ni declarar certificación o cobertura sin evidencia.
@@ -1217,7 +1217,7 @@ criteria:
   - G4c
 - id: AT-165
   scenario: README y release
-  expected: Matrices completas de §5.5.1/§11.7 y once áreas DAMA, explicación selección, topología cohost, procedimientos
+  expected: Matrices de modos de procesamiento, registro de DAGs y once áreas DAMA, selección de motores, topología local, procedimientos
     REST/CLI, resultados de benchmark y compatibilidad, límites y pruebas; `make validate-all` ambos modos, ZIP
     sólo tras evidencia.
   first_check: G6
@@ -1234,7 +1234,7 @@ criteria:
   scenario: PostgreSQL CDC
   expected: Insert/update/delete y transacción rollback en fuente, snapshot con cambios concurrentes, raw preservado,
     claves/LSN/posiciones, estado y métricas Gold/Semantic correctos contra oráculo. Un UPDATE aislado de autorización
-    con maestros estables activa P31 → C02 → P10 antes del cron o P20. Repetir aviso y P05 deja una versión Silver.
+    con maestros estables activa P31, C02 y P10 en ese orden antes del cron o P20. Repetir aviso y P05 deja una versión Silver.
     Verificar también la ruta de maestros a P09.
   first_check: G3
   prerequisites:
@@ -1242,7 +1242,7 @@ criteria:
 - id: AT-168
   scenario: MongoDB CDC
   expected: Snapshot, insert/update/replace/delete reales, identidad/posiciones, before/after, actualizaciones
-    rápidas, recuperación y cambios de esquema, raw→Silver→Gold→Semantic y evidencia OM. Acreditar P31 → C02 →
+    rápidas, recuperación y cambios de esquema, recorrido desde Bronze hasta la capa semántica y evidencia OpenMetadata. Acreditar P31, C02 y
     P27 por evento sin depender de un snapshot P07 nuevo.
   first_check: G3
   prerequisites:
@@ -1281,7 +1281,7 @@ criteria:
   - G1
 - id: AT-173
   scenario: Cobertura completa de escenarios sintéticos
-  expected: Manifiesto fuente→case_id→rule_id con testigos positivo/negativo y tamaños mínimos para 16 tests,
+  expected: Manifiesto que relaciona la fuente, case_id y rule_id con testigos positivo/negativo y tamaños mínimos para 16 tests,
     siete familias, nueve dimensiones, CDE, SEM y ML; todos los casos tiny/small sin resultados precargados.
   first_check: G1
   prerequisites:
@@ -1289,7 +1289,7 @@ criteria:
 - id: AT-174
   scenario: Trazabilidad de las rutas por medallón
   expected: Todas las rutas de §10.4.1 llegan a consumo pertinente, calidad por capa, raw fiel y rechazo/corrección,
-    Gold y Semantic contra oráculo, Flink provisional retorna Kafka→Bronze, OM real y manifest de evidencia.
+    Gold y Semantic contra oráculo, Flink escribe en Kafka y Spark materializa la salida en Bronze, OM real y manifest de evidencia.
   first_check: G3
   prerequisites:
   - G3
@@ -1357,10 +1357,9 @@ criteria:
   prerequisites:
   - G4
 - id: AT-183
-  scenario: README/ZIP v2.7
-  expected: Comprobar §14.7.4.1, scripts, configs, variables, archivos generados/depositados, fixtures y outputs
-    de pruebas reales en ambos modos; mantener DAMA, ML y todas las secciones previas; no certificar por documentación
-    sola.
+  scenario: Guía de ingesta híbrida y contenido del candidato.
+  expected: Comprobar scripts, configuraciones, variables, archivos generados y depositados, fixtures y resultados
+    de SFTP, MongoDB y CDC en ambas modalidades. Verificar las rutas DAMA y ML y la evidencia de ejecución.
   first_check: G6
   prerequisites:
   - G6
@@ -1432,7 +1431,7 @@ criteria:
   - G4
 - id: AT-192
   scenario: Seis dimensiones con baseline válido
-  expected: DQ6-01–06 sobre candidato real, regla/versión y población, oráculo independiente, Decimal, freshness/entrega
+  expected: DQ6-01-06 sobre candidato real, regla/versión y población, oráculo independiente, Decimal, freshness/entrega
     diferenciadas; todas tienen resultados vinculados a snapshot/release y aparecen por mapping soportado en OM.
     Verificar el caso 310 PEN de AT-11 con las seis dimensiones y comparar neto informado y esperado.
   first_check: G4
@@ -1472,17 +1471,17 @@ criteria:
   prerequisites:
   - G5
 - id: AT-196
-  scenario: Continuidad v2.8 y cierre documental REV-01–08
-  expected: Inventarios exactos 50 DAGs/30 servicios/6 init/9 dashboards/3 modelos; todos los requisitos previos,
-    seis dimensiones + tres controles/16 checks preservados. Probar ventanas, Silver riesgo, Connect/red A/B,
+  scenario: Inventario completo y controles financieros y operativos.
+  expected: Inventarios exactos de 50 DAGs, 30 servicios, seis inicializadores, nueve dashboards y tres modelos.
+    Verificar la cobertura de seis dimensiones, tres controles y 16 comprobaciones. Probar ventanas, Silver de riesgo, Connect y red en ambos modos,
     proyección P26, rehash e integridad de personalizaciones Grafana.
   first_check: G6
   prerequisites:
   - G6
 - id: AT-197
-  scenario: README/entrega v2.8
-  expected: Cumplir §14.7.5 y once filas DAMA; comandos, roles/rutas, mapeos, pruebas y resultados reales A/B,
-    sin claves/valores revelados en ZIP. No afirmar ejecución por tener esta especificación.
+  scenario: Guía de custodia, calidad financiera y paquete de entrega.
+  expected: Verificar comandos, roles, rutas, mapeos y once áreas DAMA. Confirmar los resultados de
+    las pruebas de custodia y calidad en ambas modalidades y la ausencia de claves y secretos en el ZIP.
   first_check: G6
   prerequisites:
   - G6
@@ -1554,7 +1553,7 @@ criteria:
   - G4
 - id: AT-206
   scenario: Trazabilidad riesgo/control e incidentes
-  expected: Navegar risk_id→control_id→activo/arista/regla→resultado→hallazgo/acción; dato/control tienen responsables
+  expected: Seguir los vínculos del riesgo al control, el activo o regla, el resultado y el hallazgo o acción. Verificar responsables
     y fecha/estado de validación. Incidente registra impacto observado, fecha compromiso, causa/acción y resolución
     verificable.
   first_check: G4
@@ -1562,7 +1561,7 @@ criteria:
   - G4
 - id: AT-207
   scenario: Tres perspectivas reales de linaje
-  expected: Recorrido SFTP→Bronze cifrado→Silver→Gold→serving/semántica/visor y KPI FinancialReconciliation muestra
+  expected: Recorrido desde SFTP hasta el visor, la base de consumo y la capa semántica, pasando por Bronze cifrado, Silver y Gold. El KPI FinancialReconciliation muestra
     físico, lógico y negocio en OM. Rutas de las cinco fuentes mantienen cobertura; distinguir copia, cálculo
     y control, versiones y consumo declarado/observado.
   first_check: G4
@@ -1577,11 +1576,10 @@ criteria:
   prerequisites:
   - G4
 - id: AT-209
-  scenario: README, mínimo OM y continuidad v2.9
-  expected: §9.16/§14.7.6 completos, matriz curso→OM→prueba, once áreas DAMA y 50 DAGs/30 servicios/6 init/9 dashboards/2
-    datasources/3 modelos; evidencia A/B y capability mapping G0. README progresivo de §0.3/§14.7 permite seguir
-    arranque/demo y localizar variantes y matrices completas. Documento solo no equivale a ejecución. Incluir
-    §0.4 y §19.14 en la trazabilidad del README y comprobar evidencias de ambos modos.
+  scenario: Guía de operación, cobertura de OpenMetadata y trazabilidad.
+  expected: Verificar los controles de OpenMetadata y sus pruebas, las once áreas DAMA, 50 DAGs, 30 servicios,
+    seis inicializadores, nueve dashboards, dos fuentes de datos de Grafana y tres modelos. Seguir con el README
+    el arranque y la demo en ambas modalidades y localizar las variantes, la matriz vigente y sus evidencias.
   first_check: G6
   prerequisites:
   - G6

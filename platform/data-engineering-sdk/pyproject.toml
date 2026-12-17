@@ -12,6 +12,9 @@ dependencies = []
 [project.optional-dependencies]
 security = ["tink==1.16.1"]
 
+[project.entry-points."airflow.policy"]
+edep_operations = "pe.axiz.data_engineering.operations.notifiers"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["pe.axiz.data_engineering*"]

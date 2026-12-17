@@ -7,14 +7,14 @@ from psycopg.types.json import Jsonb
 
 from ..python.processing.plans import digest
 from . import runtime
+from .incremental import GRAINS, materialize
 
 DIMENSIONS = {
     "dim_date": """SELECT explode(sequence(min(business_date),max(business_date),interval 1 day)) business_date FROM payments""",
     "dim_currency": "SELECT DISTINCT currency,target_currency FROM fx_rates",
     "dim_customer": "SELECT customer_id,segment,country FROM customers WHERE is_current",
     "dim_merchant": """SELECT sha2(record_id,256) merchant_key,merchant_id,name_synthetic,mcc,status,
-  CASE WHEN row_number() OVER (PARTITION BY merchant_id ORDER BY source_version)=1
-    THEN least(valid_from,(SELECT min(occurred_at) FROM payments)) ELSE valid_from END valid_from,
+    valid_from,
     valid_to,is_current FROM merchants WHERE NOT deleted""",
 }
 
@@ -105,6 +105,11 @@ def build(release):
             raise ValueError("Manifest modificado")
         if built:
             return
+        db.execute(
+            """UPDATE control.gold_candidate
+               SET build_started_at=coalesce(build_started_at,clock_timestamp()) WHERE release_id=%s""",
+            (release,),
+        )
         spark = runtime.session("gold")
         try:
             spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.gold")
@@ -124,22 +129,76 @@ def build(release):
                 ).createOrReplaceTempView(name)
             snapshots = {}
             counts = {}
+            changes = {}
             for name, sql in {**DIMENSIONS, **FACTS, **MARTS}.items():
                 output = spark.sql(sql)
                 table = f"lake.gold.{name}"
-                output.createOrReplaceTempView("stage_gold")
-                spark.sql(
-                    f"CREATE TABLE IF NOT EXISTS {table} ({output.schema.toDDL()}) USING iceberg TBLPROPERTIES ('format-version'='2')"
-                )
-                spark.sql(f"INSERT OVERWRITE {table} SELECT * FROM stage_gold")
-                snap = spark.sql(f"SELECT snapshot_id FROM {table}.refs WHERE name='main'").first()[
-                    0
-                ]
-                snapshots[name] = snap
-                frozen = spark.sql(f"SELECT * FROM {table} VERSION AS OF {snap}")
+                output.persist()
+                try:
+                    frozen, change = materialize(spark, table, output, GRAINS[name], partition=True)
+                finally:
+                    output.unpersist()
+                snapshots[name] = change["snapshot"]
+                changes[name] = change
                 frozen.createOrReplaceTempView(name)
-                counts[name] = frozen.count()
+                counts[name] = change["rows"]
+            for name, snapshot in cuts.get("risk_history", {}).get("marts", {}).items():
+                history = spark.sql(f"SELECT * FROM lake.gold.{name} VERSION AS OF {int(snapshot)}")
+                count = history.count()
+                if not count or history.where(
+                    "adverse_outcomes>mature_observations OR mature_observations>observations "
+                    "OR exposure_at_risk>exposure OR cohort_date>as_of"
+                ).take(1):
+                    raise ValueError("Agregado histórico de riesgo fuera de contrato")
+                snapshots[name] = snapshot
+                counts[name] = count
+            evaluation = cuts.get("risk_evaluation")
+            if evaluation:
+                from ..python.governance.fields import RISK_EVALUATION_MART
+
+                source = int(evaluation["source_snapshot"])
+                rows = spark.sql(f"""WITH latest AS (
+                    SELECT *, row_number() OVER (
+                        PARTITION BY model_id,candidate_id,channel,week_start,week_end
+                        ORDER BY as_of DESC,evaluation_revision DESC,source_id
+                    ) AS position
+                    FROM lake.gold_ml.risk_aggregates VERSION AS OF {source}
+                ) SELECT source_id,model_id,candidate_id,evaluation_revision,
+                    label_release_id,to_date(from_utc_timestamp(as_of,'America/Lima')) as_of,
+                    channel,week_start,week_end,state,eligible AS observations,
+                    count AS mature_observations,positive_count AS adverse_outcomes,
+                    CASE model_id WHEN 'credit_risk_scoring' THEN 90
+                        WHEN 'transaction_fraud_detection' THEN 30
+                        WHEN 'merchant_risk_scoring' THEN 60 END AS horizon_days,
+                    CAST(observed_adverse_rate AS DECIMAL(24,8)) observed_adverse_rate,
+                    CAST(scored_exposure AS DECIMAL(24,2)) scored_exposure,
+                    CAST(probability_weighted_exposure AS DECIMAL(24,8)) probability_weighted_exposure,
+                    CAST(weighted_probability AS DECIMAL(24,8)) weighted_probability,
+                    CAST(synthetic_lgd AS DECIMAL(24,8)) synthetic_lgd,
+                    CAST(expected_loss AS DECIMAL(24,2)) expected_loss,
+                    CAST(fraud_amount_detected AS DECIMAL(24,2)) fraud_amount_detected,
+                    CAST(fraud_amount_missed AS DECIMAL(24,2)) fraud_amount_missed,
+                    CAST(fpr AS DECIMAL(24,8)) fpr
+                    FROM latest WHERE position=1""")
+                if rows.where(
+                    "horizon_days IS NULL OR week_start IS NULL OR week_end IS NULL "
+                    "OR channel IS NULL OR channel NOT IN ('BATCH','REALTIME') OR as_of IS NULL "
+                    "OR week_end>as_of OR observations IS NULL OR mature_observations IS NULL "
+                    "OR state IS NULL OR state NOT IN ('HEALTHY','DEGRADED','CRITICAL','INSUFFICIENT_DATA')"
+                ).take(1):
+                    raise ValueError("Evaluación de riesgo incompatible con el corte")
+                _, change = materialize(
+                    spark,
+                    "lake.gold." + RISK_EVALUATION_MART,
+                    rows,
+                    ("source_id",),
+                    partition=False,
+                )
+                snapshots[RISK_EVALUATION_MART] = change["snapshot"]
+                counts[RISK_EVALUATION_MART] = change["rows"]
+                changes[RISK_EVALUATION_MART] = change
             report = verify(spark, cuts, counts)
+            report["materializations"] = changes
             with db.transaction():
                 db.execute(
                     """UPDATE control.gold_candidate SET snapshots=%s,counts=%s,verification=%s,built_at=clock_timestamp()

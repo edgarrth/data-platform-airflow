@@ -19,6 +19,8 @@ ROUTES = {
     **{f"cdc.mongo.source_disputes.{name}": name for name in ("disputes", "investigations")},
 }
 
+STREAM_PARTITIONS = {topic: 1 if topic == "risk.kpis.provisional.v1" else 3 for topic in ROUTES}
+
 
 def asset(topic):
     name = ROUTES[topic]

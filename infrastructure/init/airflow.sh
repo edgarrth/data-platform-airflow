@@ -18,7 +18,12 @@ done
 if [[ -r "$keys/kafka_reader" ]]; then
     export AIRFLOW_CONN_KAFKA_PIPELINE
     AIRFLOW_CONN_KAFKA_PIPELINE=$(python -c 'import json,pathlib
-print(json.dumps(dict(conn_type="kafka",extra={"bootstrap.servers":"kafka:9092","group.id":"edep-airflow-p31","enable.auto.commit":False,"auto.offset.reset":"earliest","security.protocol":"SASL_PLAINTEXT","sasl.mechanism":"PLAIN","sasl.username":"reader","sasl.password":pathlib.Path("/run/secrets/kafka_reader").read_text()})))')
+import os
+print(json.dumps(dict(conn_type="kafka",extra={"bootstrap.servers":os.getenv("EDEP_KAFKA","kafka:9092"),"group.id":"edep-airflow-p31","enable.auto.commit":False,"auto.offset.reset":"earliest","security.protocol":"SASL_PLAINTEXT","sasl.mechanism":"PLAIN","sasl.username":"reader","sasl.password":pathlib.Path("/run/secrets/kafka_reader").read_text()})))')
+fi
+if [[ -r "$keys/kafka_producer" ]]; then
+    export AIRFLOW__OPENLINEAGE__TRANSPORT
+    AIRFLOW__OPENLINEAGE__TRANSPORT=$(python -c 'from pe.axiz.pipelines.jobs.python.governance.lineage_transport import airflow_transport; print(airflow_transport())')
 fi
 if [[ -r "$keys/mongo_poll" ]]; then
     export AIRFLOW_CONN_MONGO_SOURCE
@@ -32,6 +37,32 @@ if [[ "$1" == "init" ]]; then
     if ! airflow users list -o json | python -c 'import json,sys; sys.exit(not any(x["username"]=="observer" for x in json.load(sys.stdin)))'; then
         airflow users create --username observer --firstname Mesh --lastname Observer --role Viewer --email observer@lab.invalid --password "$(<"$keys/airflow_observer")"
     fi
-    exec /opt/edep/init/airflow-pools.sh
+    airflow roles create OperationsAuditReader
+    airflow roles add-perms OperationsAuditReader --resource 'Audit Logs' --action can_read
+    membership_file=$(mktemp --suffix=.json)
+    trap 'rm -f -- "$membership_file"' EXIT
+    airflow users export "$membership_file"
+    membership=$(python -c 'import json,sys
+with open(sys.argv[1]) as f:
+    observer = next(user for user in json.load(f) if user["username"] == "observer")
+print("present" if "OperationsAuditReader" in observer["roles"] else "missing")' "$membership_file")
+    if [[ "$membership" == "missing" ]]; then
+        airflow users add-role --username observer --role OperationsAuditReader
+    fi
+    rm -f -- "$membership_file"
+    trap - EXIT
+    test -s "$keys/airflow_recovery"
+    airflow roles create FinancialRecovery
+    if ! airflow users list -o json | python -c 'import json,sys; sys.exit(not any(x["username"]=="financial_recovery" for x in json.load(sys.stdin)))'; then
+        airflow users create --username financial_recovery --firstname Financial --lastname Recovery --role FinancialRecovery --email financial-recovery@lab.invalid --password "$(<"$keys/airflow_recovery")"
+    fi
+    policy_file=$(mktemp --suffix=.json)
+    trap 'rm -f -- "$policy_file"' EXIT
+    python -c 'import json,sys,yaml; print(json.dumps({"edep_alert_policies": yaml.safe_load(sys.stdin)}))' \
+        </opt/edep/pipelines-config/alert_policies.yaml >"$policy_file"
+    airflow variables import --action-on-existing-key skip "$policy_file"
+    rm -f -- "$policy_file"
+    trap - EXIT
+    exec bash /opt/edep/init/airflow-pools.sh
 fi
 exec airflow "$@"

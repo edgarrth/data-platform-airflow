@@ -5,6 +5,7 @@ from datetime import timedelta
 import pendulum
 from airflow.sdk import Asset, dag, get_current_context, task, task_group
 from airflow.timetables.interval import CronDataIntervalTimetable
+from pe.axiz.pipelines.demo_schedules import cron
 from pe.axiz.pipelines.taxonomy import tags
 
 TABLES = ("customers", "cards", "merchants", "terminals")
@@ -27,7 +28,7 @@ def config():
 @dag(
     dag_id="master_data_ingestion",
     start_date=pendulum.datetime(2026, 1, 1, tz="America/Lima"),
-    schedule=CronDataIntervalTimetable("5 * * * *", timezone="America/Lima"),
+    schedule=CronDataIntervalTimetable(cron("5 * * * *", "*/2 * * * *"), timezone="America/Lima"),
     catchup=False,
     max_active_runs=1,
     max_active_tasks=2,

@@ -3,9 +3,15 @@
 !artifacts/wheels/axiz_*-0.1.0-py3-none-any.whl
 !infrastructure/init/**/*.py
 !infrastructure/init/migrations/**/*.sql
+!infrastructure/init/grafana_readonly.sql
+!infrastructure/init/delivery_privileges.sql
+!infrastructure/init/alert_privileges.sql
+!infrastructure/init/ml_privileges.sql
 !infrastructure/config/cdc/*.json
 !scripts/lakehouse/catalog.py
 !infrastructure/config/grafana/dashboards/*.json
 !artifacts/excel-deps/**
 !scripts/approve_model.py
+!scripts/approve_prediction.py
+!scripts/authorize_delivery.py
 !infrastructure/config/grafana/dashboards/previous.sha256

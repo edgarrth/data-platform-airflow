@@ -1,6 +1,6 @@
 """Validación y compare-and-set de Gold. El receptor se fija dentro de la transacción."""
 
-from ..governance.gate import resolve, verified
+from ..governance.gate import resolve, revalidate, verified
 from .plans import digest
 
 
@@ -37,9 +37,13 @@ def validate(db, target, key):
 
 
 def activate(db, target, key):
+    from ..operations.historical import verify_activation
+
+    revalidate(db, key)
     with target.transaction():
         target.execute("SELECT pg_advisory_xact_lock(hashtextextended('edep.gold.release',0))")
         start, end = validate(db, target, key)
+        verify_activation(db, target, key)
         row = target.execute(
             "SELECT status FROM ops.gold_release WHERE release_id=%s FOR UPDATE", (key,)
         ).fetchone()
@@ -72,13 +76,30 @@ def activate(db, target, key):
            ON CONFLICT(dataset) DO UPDATE SET release_id=excluded.release_id,publication_id=excluded.publication_id""",
             (key, key),
         )
-        target.execute(
-            """INSERT INTO ops.delivery_obligation
-         SELECT %s,'sftp_out','settlements','baseline',%s,%s,coalesce(max(revision),0)+1,'1',%s FROM ops.delivery_obligation
-         WHERE target_id='sftp_out' AND scenario='baseline' AND dataset='settlements' AND window_start=%s AND window_end=%s""",
-            (key, start, end, key, start, end),
-        )
+        queue_deliveries(target, key, start, end)
         return key
+
+
+def queue_deliveries(target, key, start, end):
+    """Encola una revisión por receptor habilitado dentro de la activación de Gold."""
+    queued = target.execute(
+        """
+        INSERT INTO ops.delivery_obligation
+            (publication_id,target_id,dataset,scenario,window_start,window_end,revision,
+             contract_version,release_id)
+        SELECT %s,t.target_id,t.dataset,t.scenario,%s,%s,
+            (SELECT coalesce(max(o.revision),0)+1 FROM ops.delivery_obligation o
+             WHERE o.target_id=t.target_id AND o.dataset=t.dataset AND o.scenario=t.scenario
+             AND o.window_start=%s AND o.window_end=%s),
+            t.contract_version,%s
+        FROM ops.delivery_target t
+        WHERE t.enabled AND t.scenario='baseline' AND t.dataset='settlements'
+        ORDER BY t.target_id
+        """,
+        (key, start, end, start, end, key),
+    )
+    if queued.rowcount < 1:
+        raise ValueError("No hay receptores habilitados para liquidaciones")
 
 
 def reconcile(db, target, key):
@@ -86,19 +107,29 @@ def reconcile(db, target, key):
 
     from psycopg.types.json import Jsonb
 
-    row = target.execute(
-        """SELECT target_id,contract_version FROM ops.delivery_obligation o JOIN ops.active_release a USING(publication_id)
-      WHERE a.release_id=%s AND a.dataset='payments'""",
-        (key,),
+    key = str(UUID(str(key)))
+
+    # El ledger de Gold y la obligación se confirmaron juntos. El puntero puede
+    # haber avanzado desde entonces y la entrega conserva el identificador original.
+    status = target.execute(
+        "SELECT status FROM ops.gold_release WHERE release_id=%s", (key,)
     ).fetchone()
-    if not row:
-        raise ValueError("No se confirmó la obligación de entrega")
+    if status != ("CERTIFIED",):
+        raise ValueError("No se confirmó la release para reconciliación")
+    rows = target.execute(
+        """SELECT target_id,contract_version FROM ops.delivery_obligation
+           WHERE release_id=%s AND publication_id=%s ORDER BY target_id""",
+        (key, key),
+    ).fetchall()
+    if not rows:
+        raise ValueError("No hay obligaciones para la release de liquidaciones")
     with db.transaction():
-        db.execute(
-            """INSERT INTO control.release_delivery(publication_id,target_id,contract_version)
-            VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
-            (key, *row),
-        )
+        for row in rows:
+            db.execute(
+                """INSERT INTO control.release_delivery(publication_id,target_id,contract_version)
+                VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
+                (key, *row),
+            )
         db.execute(
             """INSERT INTO control.metadata_outbox(event_id,entity_key,event_type,payload)
             VALUES (%s,'gold','GOLD_CERTIFIED',%s) ON CONFLICT DO NOTHING""",

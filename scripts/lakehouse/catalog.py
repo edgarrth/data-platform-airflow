@@ -3,10 +3,7 @@
 import json
 from pathlib import Path
 
-import boto3
 import requests
-from botocore.config import Config
-from botocore.exceptions import ClientError
 
 STORAGE = "http://127.0.0.1:9000"
 CATALOG = "http://127.0.0.1:8181/api/catalog"
@@ -17,25 +14,38 @@ SCOPE = "PRINCIPAL_ROLE:ALL"
 
 
 def token(client: dict) -> str:
-    response = requests.post(
-        OAUTH,
-        headers={"Polaris-Realm": "POLARIS"},
-        data={
-            "grant_type": "client_credentials",
-            "client_id": client["clientId"],
-            "client_secret": client["clientSecret"],
-            "scope": SCOPE,
-        },
-        timeout=15,
-    )
+    payload = {
+        "grant_type": "client_credentials",
+        "client_id": client["clientId"],
+        "client_secret": client["clientSecret"],
+        "scope": SCOPE,
+    }
+
+    # En frío, el primer intercambio OAuth puede coincidir con el arranque de
+    # las JVM. Sólo se repite la petición de acceso, nunca la gestión de roles.
+    def exchange(read_timeout):
+        return requests.post(
+            OAUTH,
+            headers={"Polaris-Realm": "POLARIS"},
+            data=payload,
+            timeout=(5, read_timeout),
+        )
+
+    try:
+        response = exchange(15)
+    except requests.Timeout:
+        response = exchange(30)
     response.raise_for_status()
     return response.json()["access_token"]
 
 
-def storage(credentials: dict, service: str = "s3"):
+def storage(credentials: dict, service: str = "s3", endpoint=None):
+    import boto3
+    from botocore.config import Config
+
     return boto3.client(
         service,
-        endpoint_url=STORAGE,
+        endpoint_url=STORAGE if endpoint is None else endpoint,
         region_name=REGION,
         aws_access_key_id=credentials["AccessKeyId"],
         aws_secret_access_key=credentials["SecretAccessKey"],
@@ -51,6 +61,8 @@ def storage(credentials: dict, service: str = "s3"):
 
 def provision_storage(folder: Path) -> dict:
     """Crea dos buckets de ensayo y limita los clientes a sesiones STS de corta duración."""
+    from botocore.exceptions import ClientError
+
     admin = {
         "AccessKeyId": (folder / "access").read_text(),
         "SecretAccessKey": (folder / "secret").read_text(),

@@ -3,6 +3,7 @@
 !/.env.example
 /.secrets/
 /artifacts/
+/.validation/
 /.venv*/
 *.egg-info/
 build/

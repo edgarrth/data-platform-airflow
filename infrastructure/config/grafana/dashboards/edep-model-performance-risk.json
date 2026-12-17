@@ -205,7 +205,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT as_of, model_id, process, result->>'state' AS estado,result->>'count' AS n, result->>'psi' AS psi FROM ops_reporting.ml_evaluation WHERE $__timeFilter(as_of) ORDER BY 1 DESC LIMIT 250"
+          "rawSql": "SELECT e.as_of,e.model_id,e.process,m.channel,m.metrics->>'state' AS estado,(m.metrics->>'count')::bigint AS n,(m.metrics->>'coverage')::float8 AS cobertura,(m.metrics->>'auc')::float8 AS auc,(m.metrics->>'psi')::float8 AS psi FROM ops_reporting.ml_evaluation e CROSS JOIN LATERAL (VALUES (coalesce(e.result->>'channel','BATCH'),e.result),('REALTIME',e.result->'realtime_performance')) AS m(channel,metrics) WHERE m.metrics IS NOT NULL AND m.channel IN (${channel:sqlstring}) AND $__timeFilter(e.as_of) ORDER BY e.as_of DESC,e.revision DESC LIMIT 250"
         }
       ],
       "fieldConfig": {
@@ -213,5 +213,22 @@
         "overrides": []
       }
     }
-  ]
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "custom",
+        "name": "channel",
+        "label": "Canal",
+        "query": "BATCH,REALTIME",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "includeAll": true,
+        "multi": true
+      }
+    ]
+  }
 }

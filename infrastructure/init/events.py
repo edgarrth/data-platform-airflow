@@ -11,27 +11,16 @@ from confluent_kafka.admin import (
     NewTopic,
     ResourceType,
 )
+from pe.axiz.pipelines.jobs.python.streaming.signals import STREAM_PARTITIONS
 from pymongo.errors import OperationFailure
 
 DB = "source_disputes"
 COLLECTIONS = ("disputes", "investigations")
 TOPICS = {
-    **{
-        f"cdc.pg.source.payments.{table}": 3
-        for table in ("customers", "merchants", "authorizations")
-    },
-    **{f"cdc.mongo.{DB}.{name}": 3 for name in COLLECTIONS},
-    "payments.events.v1": 3,
-    "payments.replay.v1": 3,
-    "authorizations.events.v1": 3,
+    **STREAM_PARTITIONS,
     "data.pipeline.events.v1": 3,
     "data.lineage.events.v1": 3,
     "data.dlq.v1": 3,
-    "risk.predictions.v1": 3,
-    "risk.alerts.v1": 3,
-    "risk.kpis.provisional.v1": 1,
-    "risk.correlations.v1": 3,
-    "risk.velocity.v1": 3,
     "stream.benchmark.input.v1": 1,
     "stream.benchmark.output.v1": 1,
     "edep.seed.receipts": 1,
@@ -83,6 +72,26 @@ def verify_topics(client, resources):
                 raise ValueError("Fecha del broker sin confirmar en " + key.name)
 
 
+def wait_for_metadata(client, timeout=60):
+    """El ACK de CreateTopics puede preceder a la propagación de los líderes."""
+    deadline = time.monotonic() + timeout
+    while True:
+        metadata = client.list_topics(timeout=min(15, max(1, deadline - time.monotonic())))
+        pending = []
+        for name, count in TOPICS.items():
+            topic = metadata.topics.get(name)
+            if topic is None or topic.error or len(topic.partitions) < count:
+                pending.append(name)
+                continue
+            if any(p.leader < 0 for p in topic.partitions.values()):
+                pending.append(name)
+        if not pending:
+            return metadata
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Topics sin metadatos estables: " + ", ".join(pending))
+        time.sleep(1)
+
+
 def topics(config):
     client = AdminClient(config)
     requests = [
@@ -95,7 +104,7 @@ def topics(config):
         except KafkaException as error:
             if error.args[0].code() != KafkaError.TOPIC_ALREADY_EXISTS:
                 raise
-    metadata = client.list_topics(timeout=15)
+    metadata = wait_for_metadata(client)
     for name, n in TOPICS.items():
         partitions = metadata.topics[name].partitions
         if len(partitions) != n or any(len(p.replicas) != 1 for p in partitions.values()):
@@ -127,6 +136,11 @@ def replica(client):
 def configure(client, credentials):
     replica(client)
     db = client[DB]
+    grants = {}
+
+    def normalize(rules):
+        return {(tuple(sorted(p["resource"].items())), tuple(sorted(p["actions"]))) for p in rules}
+
     extra = ("fraud_investigations",)
     for name in COLLECTIONS + extra:
         options = {"changeStreamPreAndPostImages": {"enabled": True}}
@@ -171,12 +185,6 @@ def configure(client, credentials):
         else:
             actual = db.command("rolesInfo", name, showPrivileges=True)["roles"][0]
 
-            def normalize(rules):
-                return {
-                    (tuple(sorted(p["resource"].items())), tuple(sorted(p["actions"])))
-                    for p in rules
-                }
-
             if not actual["roles"] and (
                 (role == "cdc" and normalize(actual["privileges"]) == normalize(legacy))
                 or (
@@ -191,3 +199,26 @@ def configure(client, credentials):
             db.command("createUser", name, pwd=credentials[role], roles=[name])
         elif users[0]["roles"] != [{"role": name, "db": DB}]:
             raise ValueError("Roles de usuario de Mongo divergentes")
+        effective = db.command("rolesInfo", name, showPrivileges=True)["roles"][0]
+        account = db.command("usersInfo", name)["users"][0]
+        if (
+            account["roles"] != [{"role": name, "db": DB}]
+            or effective["roles"]
+            or normalize(effective["privileges"]) != normalize(privileges)
+        ):
+            raise ValueError("Asignación de MongoDB sin confirmar")
+        grants[name] = {
+            p["resource"]["collection"] or "*": sorted(p["actions"])
+            for p in effective["privileges"]
+        }
+    images = {
+        key: db[key].options().get("changeStreamPreAndPostImages", {}).get("enabled")
+        for key in COLLECTIONS
+    }
+    if not all(value is True for value in images.values()):
+        raise ValueError("Faltan imágenes previas o posteriores de MongoDB")
+    return dict(
+        roles=grants,
+        images=images,
+        empty={k: db[k].find_one({}, {"_id": 1}) is None for k in COLLECTIONS},
+    )

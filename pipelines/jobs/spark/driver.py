@@ -17,10 +17,25 @@ def main():
 
         lab(sys.argv[1], UUID(sys.argv[2]))
         return
+    if sys.argv[1] in ("P24_ICEBERG", "P24_DELTA"):
+        from pe.axiz.pipelines.jobs.spark.maintenance import execute as compact
+
+        compact(sys.argv[1], UUID(sys.argv[2]))
+        return
     if sys.argv[1] == "M07_BATCH":
         from pe.axiz.pipelines.jobs.spark.batch_scores import publish
 
         publish(UUID(sys.argv[2]))
+        return
+    if sys.argv[1] == "M07_RESOLVE":
+        from pe.axiz.pipelines.jobs.spark.prediction_resolution import publish as resolve_prediction
+
+        resolve_prediction(UUID(sys.argv[2]))
+        return
+    if sys.argv[1] == "M08_AGGREGATES":
+        from pe.axiz.pipelines.jobs.spark.risk_aggregates import publish as publish_aggregates
+
+        publish_aggregates(UUID(sys.argv[2]))
         return
     if sys.argv[1] in ("F02", "M07"):
         from pe.axiz.pipelines.jobs.spark.risk import reconcile

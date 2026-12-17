@@ -6,6 +6,7 @@ import json
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
@@ -62,9 +63,13 @@ def verify(folder, case, mode, candidate):
     return "PASS", "Evidencia verificada"
 
 
-def report(folder, rows):
-    folder.mkdir(parents=True, exist_ok=False)
+def report(folder, rows, *, interrupted=False):
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    if folder.exists():
+        raise FileExistsError(folder)
     counts = Counter(row["status"] for row in rows)
+    complete = not interrupted and counts["PASS"] == len(rows) == 562
+    state = "INTERRUPTED" if interrupted else "PASS" if complete else "INCOMPLETE"
     suite = ET.Element(
         "testsuite",
         name="G6",
@@ -72,6 +77,8 @@ def report(folder, rows):
         failures=str(counts["FAILED"]),
         skipped=str(counts["NOT_RUN"] + counts["BLOCKED"]),
     )
+    props = ET.SubElement(suite, "properties")
+    ET.SubElement(props, "property", name="edep.status", value=state)
     for row in rows:
         case = ET.SubElement(suite, "testcase", classname=row["mode"], name=row["id"])
         if row["status"] != "PASS":
@@ -81,12 +88,21 @@ def report(folder, rows):
                 message=row["reason"],
                 type=row["status"],
             )
-    ET.ElementTree(suite).write(folder / "acceptance.xml", encoding="utf-8", xml_declaration=True)
-    (folder / "acceptance.json").write_text(
-        json.dumps(dict(counts=counts, results=rows), indent=2, ensure_ascii=False) + "\n"
-    )
+    with TemporaryDirectory(prefix=".acceptance-", dir=folder.parent) as private:
+        prepared = Path(private) / folder.name
+        prepared.mkdir()
+        ET.ElementTree(suite).write(
+            prepared / "acceptance.xml", encoding="utf-8", xml_declaration=True
+        )
+        (prepared / "acceptance.json").write_text(
+            json.dumps(
+                dict(status=state, counts=counts, results=rows), indent=2, ensure_ascii=False
+            )
+            + "\n"
+        )
+        prepared.rename(folder)
     print(folder.relative_to(ROOT), dict(counts))
-    return counts["PASS"] == len(rows) == 562
+    return complete
 
 
 def main():

@@ -53,6 +53,10 @@ smoke-ml:
 	PYTHONPATH=artifacts/ml-deps:pipelines/src OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(ML_PYTHON) -m scripts.smoke_ml
 
 .PHONY: test-semantic
+.PHONY: semantic-author
+semantic-author:
+	PYTHONPATH=pipelines/src:semantic/src:. $(PYTHON) -m pe.axiz.semantic.authoring $(ARGS)
+
 test-semantic:
 	PYTHONPATH=artifacts/semantic-deps $(WORKER_PYTHON) -m pytest -q tests/integration/semantic/controls.py --junitxml=artifacts/reports/semantic.xml
 
@@ -106,7 +110,7 @@ rest-images: source-image
 smoke-rest: rest-images
 	$(WORKER_PYTHON) -m scripts.g0_rest
 
-.PHONY: smoke-settlements test-rest test-sftp test-quality
+.PHONY: smoke-settlements test-rest test-sftp test-quality test-data-protection demo-quality-six demo-secure-preview
 smoke-settlements: rest-images
 	$(WORKER_PYTHON) -m scripts.g0_settlements
 
@@ -120,6 +124,14 @@ test-quality: wheel
 	uv pip install --offline --no-deps --reinstall --python $(WORKER_PYTHON) $(foreach pkg,data_engineering pipelines simulators,$(WHEELS)/axiz_$(pkg)-0.1.0-py3-none-any.whl)
 	$(WORKER_PYTHON) -m pytest -q tests/integration/custody/quality.py tests/integration/custody/adjustments.py --junitxml=artifacts/reports/quality.xml
 
+test-data-protection: rest-images
+	PREVIEW_PYTHON="$(PREVIEW_PYTHON)" $(WORKER_PYTHON) -m pytest -q tests/security/tink_g0.py tests/integration/custody/scenarios.py tests/integration/custody/settlements.py tests/integration/custody/storage.py --junitxml=artifacts/reports/data-protection.xml
+
+demo-quality-six:
+	$(PYTHON) -m scripts.isolated_compose --mode "$(MODE)" --scale small --quality
+
+demo-secure-preview: demo-quality-six
+
 .PHONY: smoke-silver
 smoke-silver: rest-images
 	G0_SILVER_PYTHON="$(abspath $(LAKE_PYTHON))" $(WORKER_PYTHON) -m pytest -s -q tests/integration/custody/settlements.py --junitxml=artifacts/reports/silver.xml
@@ -127,7 +139,7 @@ smoke-silver: rest-images
 .PHONY: test-source
 test-source: wheel
 	uv pip install --offline --no-deps --reinstall --python $(WORKER_PYTHON) $(WHEELS)/axiz_pipelines-0.1.0-py3-none-any.whl
-	$(WORKER_PYTHON) -m pytest -q tests/integration/source/relational.py::test_consistency --junitxml=artifacts/reports/source.xml
+	$(WORKER_PYTHON) -m pytest -q tests/integration/source/relational.py -k 'consistency or outbox or income' --junitxml=artifacts/reports/source.xml
 
 .PHONY: smoke-masters test-master-commit
 smoke-masters: rest-images
@@ -160,6 +172,7 @@ prepare-platform: wheel
 	uv pip install --python $(PLATFORM_PYTHON) --require-hashes --only-binary=:all: -r locks/requirements-platform.lock
 	uv pip install --offline --no-deps --reinstall --python $(PLATFORM_PYTHON) $(WHEELS)/axiz_data_engineering-0.1.0-py3-none-any.whl
 	uv pip install --require-hashes --no-deps --python $(PLATFORM_PYTHON) --target artifacts/watcher -r locks/requirements-watcher.lock
+	uv pip install --require-hashes --only-binary=:all: --no-deps --python $(PLATFORM_PYTHON) --target artifacts/airflow-deps -r locks/requirements-airflow.lock
 	mkdir -p artifacts/reports/startup
 	uv pip install --require-hashes --only-binary=:all: --python $(PLATFORM_PYTHON) --target artifacts/platform-deps -r locks/requirements-platform.lock
 	uv pip install --require-hashes --only-binary=:all: --python $(PLATFORM_PYTHON) --target artifacts/excel-deps -r locks/requirements-excel.lock
@@ -186,16 +199,30 @@ start:
 	$(COMPOSE) up $(if $(filter 1,$(BUILD)),--build,--no-build)
 
 start-host-infra:
-	$(HOST_COMPOSE) up --no-build postgres-airflow redis postgres-platform postgres-source mongo-source sftp rustfs kafka kafka-connect polaris openmetadata-server spark-master spark-worker-1 spark-worker-2 flink-taskmanager grafana prometheus otel-collector cadvisor mailpit
+	$(HOST_COMPOSE) up --no-build postgres-airflow redis postgres-platform postgres-source mongo-source sftp rustfs kafka kafka-connect polaris openmetadata-server spark-master spark-worker-1 spark-worker-2 flink-taskmanager grafana prometheus otel-collector cadvisor mailpit openmetadata-search flink-jobmanager platform-init polaris-init openmetadata-migrate
+
+.PHONY: run-host stop-host test-host test-host-spark
+run-host:
+	$(PYTHON) -m scripts.host_runtime
+
+test-host:
+	$(PYTHON) -m scripts.host_runtime --probe
+
+test-host-spark:
+	$(PLATFORM_PYTHON) -m scripts.host_spark
+
+stop-host:
+	$(PYTHON) -m scripts.host_runtime --stop
+	$(HOST_COMPOSE) stop --timeout 30
 
 stop:
 	$(COMPOSE) stop --timeout 30
 
 status:
-	$(PYTHON) -m scripts.status
+	$(PYTHON) -m scripts.status --mode $(MODE)
 
 routes:
-	$(PYTHON) -m scripts.status --routes
+	$(PYTHON) -m scripts.status --mode $(MODE) --routes
 
 seed:
 	$(COMPOSE) run --rm --no-deps -e DATA_SCALE=$(SCALE) seed
@@ -210,11 +237,19 @@ ready:
 
 .PHONY: test-models report-airflow
 test-models:
-	PYTHONPATH=artifacts/ml-deps:pipelines/src:simulators/src EDEP_ML=$(CURDIR)/ml OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(WORKER_PYTHON) -m pytest -q tests/integration/ml/metrics.py --junitxml=artifacts/reports/models.xml
+	PYTHONPATH=artifacts/ml-deps:pipelines/src:simulators/src EDEP_ML=$(CURDIR)/ml OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(WORKER_PYTHON) -m pytest -q tests/integration/ml/metrics.py tests/integration/ml/concept_drift.py --junitxml=artifacts/reports/models.xml
 	$(MAKE) smoke-ml ML_PYTHON=$(PLATFORM_PYTHON)
+
+.PHONY: test-ml-monitoring
+test-ml-monitoring:
+	PYTHONPATH=artifacts/ml-deps:pipelines/src:simulators/src EDEP_ML=$(CURDIR)/ml OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(WORKER_PYTHON) -m pytest -qs tests/integration/ml/monitoring.py --junitxml=artifacts/reports/ml-monitoring.xml
 
 report-airflow:
 	$(PLATFORM_PYTHON) -m scripts.implementation_report
+
+.PHONY: test-retention
+test-retention:
+	PYTHONPATH=pipelines/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/streaming/retention.py --junitxml=artifacts/reports/retention.xml
 
 .PHONY: test-activation
 test-activation:
@@ -223,7 +258,7 @@ test-activation:
 DEMO = $(PLATFORM_PYTHON) -m scripts.demo --timeout 2700
 .PHONY: demo-ingestion demo-medallion demo-ml demo-streaming test-streaming test-ingestion test-observability
 demo-ingestion: demo
-	$(DEMO) kafka_event_dispatch cdc_ingestion_reconciliation
+	$(DEMO) --wait-for-windows kafka_event_dispatch cdc_ingestion_reconciliation
 
 demo-medallion: status
 	$(DEMO) reference_data_processing
@@ -262,8 +297,65 @@ test-bronze:
 test-topics:
 	$(COMPOSE) run --no-deps -T --rm -e PYTHONPATH=/opt/edep -v "$(CURDIR)/tests/integration/streaming/topic_policy.py:/opt/tests/topic_policy.py:ro" --entrypoint python platform-init -B /opt/tests/topic_policy.py
 
+.PHONY: test-broker-replay
+.PHONY: test-format-recovery
+test-format-recovery:
+	$(COMPOSE) exec -T airflow-worker python -B - < tests/integration/lakehouse/interruption.py
+
+test-broker-replay:
+	$(COMPOSE) exec -T spark-streaming python3 -B - < tests/integration/streaming/broker_replay.py
+
 test-streaming: status test-topics
-	$(COMPOSE) run --no-deps -T --rm -e PYTHONPATH=/opt/edep -v "$(CURDIR)/infrastructure/init/streaming.py:/opt/edep/infrastructure/init/streaming.py:ro" -v "$(CURDIR)/tests/integration/streaming/windows.py:/opt/tests/windows.py:ro" --entrypoint python platform-init -B /opt/tests/windows.py
+	$(COMPOSE) run --no-deps -T --rm -e PYTHONPATH=/opt/edep \
+		-v "$(CURDIR)/infrastructure/init/streaming.py:/opt/edep/infrastructure/init/streaming.py:ro" \
+		-v "$(CURDIR)/pipelines/config/processing_registry.yaml:/opt/edep/pipelines-config/processing_registry.yaml:ro" \
+		-v "$(CURDIR)/tests/integration/streaming/windows.py:/opt/tests/windows.py:ro" \
+		--entrypoint python platform-init -B /opt/tests/windows.py
+
+.PHONY: test-delivery
+test-delivery: wheel
+	PYTHONPATH=pipelines/src:simulators/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/custody/delivery.py tests/integration/custody/delivery_queue.py --junitxml=artifacts/reports/delivery.xml
+
+.PHONY: test-restore test-coordinated-backup backup restore verify-backup resume-backup
+test-restore:
+	$(PYTHON) -m scripts.restore_drill
+
+test-coordinated-backup:
+	$(PYTHON) -m scripts.isolated_compose --mode compose --coordinated-backup
+
+backup:
+	$(PYTHON) -m scripts.volume_backup backup --mode "$(MODE)" --path "$(BACKUP_DIR)" $(if $(filter 1,$(QUIESCE)),--quiesce)
+
+restore:
+	$(PYTHON) -m scripts.volume_backup restore --path "$(BACKUP_DIR)" --project "$(RESTORE_PROJECT)"
+
+verify-backup:
+	$(PYTHON) -m scripts.volume_backup verify --path "$(BACKUP_DIR)"
+
+resume-backup:
+	$(PYTHON) -m scripts.volume_backup resume --project "$(or $(COMPOSE_PROJECT_NAME),edep)"
+
+.PHONY: test-financial-recovery
+test-financial-recovery:
+	PYTHONPATH=pipelines/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/financial/reconciliation.py --junitxml=artifacts/reports/financial-recovery.xml
+
+.PHONY: test-semantic-activation
+test-semantic-activation:
+	PYTHONPATH=artifacts/semantic-deps:pipelines/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/semantic/activation.py --junitxml=artifacts/reports/semantic-activation.xml
+
+.PHONY: test-alert-delivery test-operations-report
+test-alert-delivery:
+	PYTHONPATH=$(SDK)/src:pipelines/src:simulators/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/operations/alert_delivery.py --junitxml=artifacts/reports/alert-delivery.xml
+
+test-operations-report:
+	PYTHONPATH=$(SDK)/src:pipelines/src:simulators/src:. $(WORKER_PYTHON) -m pytest -q tests/integration/operations/snapshots.py --junitxml=artifacts/reports/operations-report.xml
+
+.PHONY: mesh-status alert-status
+mesh-status:
+	$(PLATFORM_PYTHON) -m scripts.operations_status
+
+alert-status:
+	$(PLATFORM_PYTHON) -m scripts.operations_status --alert "$(ALERT_ID)"
 
 test-ingestion: test-source test-master-commit test-rest test-sftp test-quality
 
@@ -285,12 +377,18 @@ validate-mode: check preflight
 	$(PLATFORM_PYTHON) -m scripts.runtime_mode --mode $(MODE)
 	$(MAKE) test-graph report-airflow test-observability test-interfaces test-semantic-live report-g0
 
-.PHONY: demo-governance test-governance
-test-governance: test-graph
+.PHONY: demo-governance test-governance test-catalog test-metadata-access
+test-catalog:
+	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m scripts.catalog_coverage
+
+test-governance: test-graph test-catalog
 	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m scripts.governance
 
+test-metadata-access:
+	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m scripts.metadata_access
+
 demo-governance: test-governance
-	@cat .validation/implementacion-v2.13/gobierno.md
+	@cat artifacts/reports/gobierno.md
 
 .PHONY: candidate
 candidate: contracts
@@ -299,6 +397,13 @@ candidate: contracts
 .PHONY: verify-candidate
 verify-candidate: wheel
 	$(PYTHON) -m scripts.verify_candidate
+
+.PHONY: sbom demo-mesh
+sbom:
+	$(PYTHON) -m scripts.sbom --output artifacts/release/bom.json
+
+demo-mesh: candidate bootstrap
+	$(PYTHON) -m scripts.isolated_compose --mode "$(MODE)" --scale "$(SCALE)" --mesh --quality
 
 .PHONY: report-release
 report-release:
@@ -316,14 +421,52 @@ host-env: wheel
 test-interfaces:
 	$(PLATFORM_PYTHON) -m scripts.interfaces
 
+.PHONY: prepare-rtm test-stream-benchmark test-incremental
+prepare-rtm:
+	$(PYTHON) -m scripts.rtm
+
+test-stream-benchmark:
+	$(WORKER_PYTHON) -m scripts.stream_benchmark
+
+.PHONY: test-flink-scoring
+test-flink-scoring:
+	PYTHONPATH=artifacts/ml-deps:pipelines/src:. OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 artifacts/conda/envs/edep-flink/bin/python tests/integration/streaming/scoring.py
+
+DELTA_TEST_JARS = artifacts/jars/delta-spark_4.1_2.13-4.3.1.jar,artifacts/jars/delta-storage-4.3.1.jar
+SPARK_LOCAL = artifacts/conda/envs/edep-spark/bin
+SPARK_TEST = SPARK_LOCAL_IP=127.0.0.1 PYTHONPATH="$(CURDIR)/pipelines/src:$(CURDIR)/platform/data-engineering-sdk/src:$(CURDIR)" PYSPARK_PYTHON="$(CURDIR)/$(SPARK_LOCAL)/python" PYSPARK_DRIVER_PYTHON="$(CURDIR)/$(SPARK_LOCAL)/python" $(SPARK_LOCAL)/spark-submit --master 'local[2]' --driver-memory 688m --conf spark.ui.showConsoleProgress=false --jars $(or $(1),artifacts/jars/iceberg-spark-runtime-4.1_2.13-1.12.0.jar)
+test-incremental:
+	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m pytest -q tests/integration/lakehouse/maintenance.py --junitxml=artifacts/reports/maintenance.xml
+	$(SPARK_TEST) tests/integration/lakehouse/incremental.py
+	$(call SPARK_TEST,$(DELTA_TEST_JARS)) tests/integration/lakehouse/retention.py
+	$(SPARK_TEST) tests/integration/streaming/stateful.py
+
 .PHONY: test-flink-control
 test-flink-control:
-	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m pytest -q tests/integration/streaming/recovery.py --junitxml=artifacts/reports/flink-control.xml
+	PYTHONPATH=pipelines/src $(WORKER_PYTHON) -m pytest -q tests/integration/streaming/recovery.py tests/integration/streaming/resilience.py --junitxml=artifacts/reports/flink-control.xml
 
 .PHONY: test-isolated-compose
 test-isolated-compose:
 	$(PYTHON) -m scripts.isolated_compose
 
-.PHONY: report-recovery
+.PHONY: report-recovery report-checkpoint-recovery
+report-checkpoint-recovery:
+	$(PLATFORM_PYTHON) -m scripts.recovery_report --checkpoint
+
 report-recovery:
 	$(PLATFORM_PYTHON) -m scripts.recovery_report
+
+.PHONY: test-isolated-host report-models
+test-isolated-host:
+	$(PYTHON) -m scripts.isolated_compose --mode host
+
+report-models:
+	$(PYTHON) -m scripts.model_monitoring
+
+.PHONY: validate-all
+validate-all: candidate wheel
+	$(PYTHON) -m scripts.validate_all --scale "$(SCALE)"
+
+.PHONY: release
+release: candidate wheel
+	$(PYTHON) -m scripts.validate_all --scale "$(SCALE)" --release

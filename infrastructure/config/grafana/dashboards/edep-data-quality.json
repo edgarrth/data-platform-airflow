@@ -50,7 +50,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT dimension,status,count(*) AS pruebas,sum(evaluated) AS evaluados,sum(total) AS universo FROM ops_reporting.quality WHERE $__timeFilter(created_at) GROUP BY dimension,status"
+          "rawSql": "SELECT dimension,variant,phase,status,gate,business_date,layer,expected_rules,measured_results,plan_id::text,candidate_id::text FROM ops_reporting.quality_demo_phase_matrix WHERE $__timeFilter(created_at) ORDER BY created_at DESC,dimension LIMIT 360"
         }
       ],
       "fieldConfig": {
@@ -81,7 +81,7 @@
           },
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT layer,rule_id,status,numerator,evaluated,total FROM ops_reporting.quality WHERE $__timeFilter(created_at) ORDER BY created_at DESC LIMIT 200"
+          "rawSql": "SELECT dimension,rule_id,check_phase,status,cause,numerator,denominator,threshold,plan_id::text,evaluation_id::text FROM ops_reporting.quality_rule_evaluation_detail WHERE $__timeFilter(created_at) ORDER BY created_at DESC,rule_id LIMIT 240"
         }
       ],
       "fieldConfig": {

@@ -43,10 +43,13 @@ def publication():
 
     @task.sensor(mode="reschedule", poke_interval=60, timeout=3600)
     def verify_quality_and_governance(candidate):
-        from pe.axiz.pipelines.jobs.python.governance.gate import verified
+        from airflow.sdk.exceptions import AirflowSkipException
+        from pe.axiz.pipelines.jobs.python.governance.gate import resolve, verified
         from pe.axiz.pipelines.jobs.python.ingestion.connections import db
 
         with db() as conn:
+            if resolve(conn) != candidate:
+                raise AirflowSkipException("El candidato fue sustituido por un corte posterior")
             return verified(conn, candidate)
 
     @task(pool="heavy_compute", queue="spark", execution_timeout=timedelta(minutes=25))

@@ -2,3 +2,5 @@
 # https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.12.txt
 # SHA-256 dbd0a9fe315eab527fe1bca014421bb03e046dc4e8b007e45ed067565f1a3c8e
 apache-airflow[celery,postgres,redis,fab,sftp]==3.4.1
+apache-airflow-providers-openlineage==2.21.2
+openlineage-python[kafka]==1.55.0

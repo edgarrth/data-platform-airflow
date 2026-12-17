@@ -5,4 +5,6 @@
 !infrastructure/init/*.py
 !scripts/lakehouse/catalog.py
 !pipelines/src/pe/axiz/pipelines/jobs/python/streaming/signals.py
+!pipelines/src/pe/axiz/pipelines/jobs/python/streaming/window_policy.py
 !pipelines/src/pe/axiz/pipelines/jobs/python/bronze_paths.py
+!pipelines/config/processing_registry.yaml

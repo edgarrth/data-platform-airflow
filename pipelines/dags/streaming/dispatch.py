@@ -84,7 +84,13 @@ def dispatch():
 
         @task(outlets=[BRONZE])
         def emit_bronze_asset(items):
-            outlets = get_current_context()["outlet_events"]
+            from pe.axiz.pipelines.jobs.python.ingestion.connections import db
+            from pe.axiz.pipelines.jobs.python.streaming.dispatch import renew_claim
+
+            context = get_current_context()
+            with db() as conn:
+                renew_claim(conn, items, context["run_id"])
+            outlets = context["outlet_events"]
             for item in items:
                 outlets[BRONZE].add(
                     Asset(item["asset"]),

@@ -23,16 +23,20 @@ ARRIVAL = AssetAlias("sftp_arrivals")
         "pool": "control_plane",
         "queue": "control",
         "retries": 0,
-        "execution_timeout": timedelta(seconds=50),
+        "execution_timeout": timedelta(seconds=45),
     },
 )
 def sftp_arrival_discovery():
-    @task.branch
+    @task.branch(priority_weight=10, weight_rule="absolute")
     def observe_and_claim():
         from pe.axiz.pipelines.jobs.python.ingestion.sftp_runtime import scan
 
         ctx = get_current_context()
-        count, reserved = scan(ctx["run_id"])
+
+        def observed(dataset, at):
+            ctx["ti"].xcom_push(key=f"observed_{dataset}", value={"observed_at": at})
+
+        count, reserved = scan(ctx["run_id"], observed)
         branches = []
         if count:
             branches.append("emit_type_assets")

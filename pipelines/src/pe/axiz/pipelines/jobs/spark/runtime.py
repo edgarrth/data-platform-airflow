@@ -9,6 +9,8 @@ import psycopg
 import requests
 from botocore.config import Config
 
+from ..python.governance.lineage_transport import spark_settings
+
 ROOT = Path("/run/secrets")
 
 
@@ -39,8 +41,8 @@ def warehouse():
     )
 
 
-def storage():
-    cfg = config("OBJECT_STORAGE")
+def storage(credential="OBJECT_STORAGE"):
+    cfg = config(credential)
     return boto3.client(
         "s3",
         endpoint_url="http://rustfs:9000",
@@ -52,7 +54,7 @@ def storage():
     )
 
 
-def session(name):
+def session(name, *, lab=False):
     from pyspark.sql import SparkSession
 
     credentials = config("spark_storage")
@@ -100,8 +102,13 @@ def session(name):
         "spark.sql.session.timeZone": "UTC",
         "spark.sql.catalog.lake": "org.apache.iceberg.spark.SparkCatalog",
         "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
-        "spark.redaction.regex": "(?i)secret|password|token|access[.]?key|credential",
+        "spark.redaction.regex": "(?i)secret|password|token|access[.]?key|credential|jaas",
+        **spark_settings(),
     }
+    if lab:
+        from .lab import storage_options
+
+        settings.update(storage_options())
     settings.update({"spark.sql.catalog.lake." + k: v for k, v in catalog.items()})
     spark = SparkSession.builder.appName("edep-" + name).config(map=settings).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")

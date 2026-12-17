@@ -131,9 +131,9 @@ def main():
     ]
     for row in result["models"]:
         lines.append(
-            "| " + " | ".join("—" if value is None else str(value) for value in row) + " |"
+            "| " + " | ".join("N/D" if value is None else str(value) for value in row) + " |"
         )
-    dest = ROOT / ".validation/implementacion-v2.13"
+    dest = ROOT / "artifacts/reports"
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "publicacion.md").write_text("\n".join(lines) + "\n")
 

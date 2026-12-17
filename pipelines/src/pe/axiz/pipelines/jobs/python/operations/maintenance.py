@@ -4,21 +4,8 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 from uuid import UUID
 
-from psycopg.types.json import Jsonb
-
 from ..processing.delivery import obligations, pending, reader
-
-
-def record(db, process, run, result):
-    db.execute(
-        """INSERT INTO control.operation_report(process,run_id,results) VALUES(%s,%s,%s)
-        ON CONFLICT(process,run_id) DO NOTHING""",
-        (process, run, Jsonb(result)),
-    )
-    return db.execute(
-        "SELECT results FROM control.operation_report WHERE process=%s AND run_id=%s",
-        (process, run),
-    ).fetchone()[0]
+from .reports import record
 
 
 def plan(db, conf):
@@ -70,7 +57,7 @@ def plan(db, conf):
     )
 
 
-def replay(db, run, request):
+def replay(db, run, request, *, process="P18"):
     from ..ingestion.poll_runtime import historical
 
     if request["dry_run"]:
@@ -80,7 +67,7 @@ def replay(db, run, request):
         original = historical("verify", window)
         copy = historical("replay", window, original)
         completed.append(historical("record", window, copy))
-    return record(db, "P18", run, dict(mode="isolated", batches=completed))
+    return record(db, process, run, dict(mode="isolated", batches=completed))
 
 
 def inventory(db):
@@ -109,6 +96,14 @@ def inventory(db):
 
 
 def maintain(db, run, conf):
+    from . import retention as maintenance_retention
+    from .staging import SCOPE, retention
+
+    if conf.get("scope") in maintenance_retention.SCOPES:
+        return maintenance_retention.execute(db, run, conf)
+
+    if conf.get("scope") == SCOPE:
+        return retention(db, run, conf)
     if set(conf) - {"approval_id", "dry_run"} or type(conf.get("dry_run", True)) is not bool:
         raise ValueError("Solicitud de retención inválida")
     with db.transaction():
@@ -134,14 +129,21 @@ def recover(db, run):
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended('edep.recovery',0))")
         before = inventory(db)
         db.execute("""UPDATE control.sftp_observation SET status='OBSERVED',claim_owner=NULL,attempt_id=NULL,
-           lease_until=NULL,fence_version=fence_version+1,stable_observation_count=0,updated_at=clock_timestamp()
+           lease_until=NULL,fence_version=fence_version+1,stable_observation_count=1,updated_at=clock_timestamp()
            WHERE current_generation AND status='CLAIMED' AND lease_until<clock_timestamp()
            AND NOT EXISTS(SELECT FROM control.sftp_pending p WHERE p.candidate_id=sftp_observation.candidate_id AND p.attempt_id=sftp_observation.attempt_id)""")
         rows = obligations(db, target)
-        unresolved = list(pending(db, rows))
+        conflicts = set()
+        unresolved = list(pending(db, rows, conflicts=conflicts))
         return record(
             db,
             "P20",
             run,
-            dict(before=before, after=inventory(db), reconciled=len(rows), pending=len(unresolved)),
+            dict(
+                before=before,
+                after=inventory(db),
+                reconciled=len(rows),
+                pending=len(unresolved),
+                delivery_conflicts=len(conflicts),
+            ),
         )

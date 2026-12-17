@@ -11,44 +11,52 @@ import paramiko
 from bson import Decimal128
 from confluent_kafka import Consumer, KafkaError, KafkaException, Producer, TopicPartition
 from pe.axiz.simulators.generator.baseline import Baseline, encode
+from pe.axiz.simulators.generator.history import merchant_category
 from pe.axiz.simulators.generator.references import seed_file
 from pe.axiz.simulators.generator.settlement_inputs import supplements
 from psycopg.types.json import Jsonb
 from pymongo import UpdateOne
 
+from infrastructure.init import outbox
 from infrastructure.init.runtime import DB, PRIVATE, kafka, mongo, pg, secret
 
 
 def relational(model):
     counts = model.counts
+    effective = model.start.isoformat() + "T00:00:00-05:00"
     with pg("source", "source_seed") as db, db.transaction(), db.cursor() as cur:
         cur.executemany(
-            "INSERT INTO payments.customers(customer_id,segment,country) VALUES (%s,%s,'PE') ON CONFLICT DO NOTHING",
+            "INSERT INTO payments.customers(customer_id,segment,country,effective_at,monthly_income) VALUES (%s,%s,'PE',%s,%s) ON CONFLICT DO NOTHING",
             (
-                (f"CUST-{i:06}", ("retail", "business", "premium")[i % 3])
+                (
+                    f"CUST-{i:06}",
+                    ("retail", "business", "premium")[i % 3],
+                    effective,
+                    900 + (i * 139 + model.seed) % 18500,
+                )
                 for i in range(1, counts["customers"] + 1)
             ),
         )
         cur.executemany(
-            "INSERT INTO payments.cards(card_id,customer_id,product,status) VALUES (%s,%s,'debit','ACTIVE') ON CONFLICT DO NOTHING",
-            ((f"tok_{i:06}", f"CUST-{i:06}") for i in range(1, counts["cards"] + 1)),
+            "INSERT INTO payments.cards(card_id,customer_id,product,status,effective_at) VALUES (%s,%s,'debit','ACTIVE',%s) ON CONFLICT DO NOTHING",
+            ((f"tok_{i:06}", f"CUST-{i:06}", effective) for i in range(1, counts["cards"] + 1)),
         )
         cur.executemany(
-            "INSERT INTO payments.merchants(merchant_id,name_synthetic,mcc,status) VALUES (%s,%s,%s,'ACTIVE') ON CONFLICT DO NOTHING",
+            "INSERT INTO payments.merchants(merchant_id,name_synthetic,mcc,status,effective_at) VALUES (%s,%s,%s,'ACTIVE',%s) ON CONFLICT DO NOTHING",
             (
-                (f"MER-{i:05}", f"Comercio {i}", str(5000 + i % 500))
+                (f"MER-{i:05}", f"Comercio {i}", merchant_category(i), effective)
                 for i in range(1, counts["merchants"] + 1)
             ),
         )
         cur.executemany(
-            "INSERT INTO payments.terminals(terminal_id,merchant_id,location_code) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+            "INSERT INTO payments.terminals(terminal_id,merchant_id,location_code,effective_at) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
             (
-                (f"TERM-{i:06}", f"MER-{(i + 1) // 2:05}", f"LOC-{i % 25}")
+                (f"TERM-{i:06}", f"MER-{(i + 1) // 2:05}", f"LOC-{i % 25}", effective)
                 for i in range(1, counts["terminals"] + 1)
             ),
         )
         cur.execute(
-            "CREATE TEMP TABLE batch AS SELECT authorization_id,card_id,merchant_id,amount,currency,status,occurred_at FROM payments.authorizations WITH NO DATA"
+            "CREATE TEMP TABLE batch AS SELECT authorization_id,card_id,merchant_id,amount,currency,status,occurred_at,NULL::jsonb payload FROM payments.authorizations WITH NO DATA"
         )
         with cur.copy("COPY batch FROM STDIN") as writer:
             for auth, _ in model.events():
@@ -65,10 +73,9 @@ def relational(model):
                             "occurred_at",
                         )
                     ]
+                    + [Jsonb(outbox.event(auth, auth["authorization_id"]))]
                 )
-        cur.execute(
-            "INSERT INTO payments.authorizations(authorization_id,card_id,merchant_id,amount,currency,status,occurred_at) SELECT * FROM batch ON CONFLICT DO NOTHING"
-        )
+        outbox.stage(cur, model.identity)
 
 
 def documents(model):
@@ -177,8 +184,17 @@ def publish(model):
         }
     )
     producer.init_transactions(35)
-    if already_sent(model.identity):
-        return
+    with pg("source", "source_seed") as db:
+        outbox.deliver(
+            db,
+            model.identity,
+            model.counts["authorizations"],
+            already_sent,
+            lambda rows: send_batch(producer, model, rows),
+        )
+
+
+def send_batch(producer, model, rows):
     producer.begin_transaction()
     failed = []
 
@@ -187,22 +203,18 @@ def publish(model):
             failed.append(err.code())
 
     try:
-        for auth, payment in model.events():
-            for topic, record, key in [
-                ("authorizations", auth, "authorization_id"),
-                ("payments", payment, "transaction_id"),
-            ]:
-                if record is None:
-                    continue
-                identity = record[key]
-                body = encode(
-                    {
-                        **record,
-                        "event_id": identity + "-v1",
-                        "event_time": record["occurred_at"],
-                        "schema_version": 1,
-                    }
-                )
+        for (identity, record), (auth, payment) in zip(rows, model.events(), strict=True):
+            if (
+                record != outbox.event(auth, auth["authorization_id"])
+                or identity != auth["authorization_id"]
+            ):
+                raise ValueError("Evento distinto de la versión reclamada")
+            items = [("authorizations", identity, record)]
+            if payment:
+                key = payment["transaction_id"]
+                items.append(("payments", key, outbox.event(payment, key)))
+            for topic, identity, item in items:
+                body = encode(item)
                 while True:
                     try:
                         producer.produce(

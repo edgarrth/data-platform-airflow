@@ -80,3 +80,32 @@ def test_unverified_extension_cannot_enter_runtime(tmp_path, monkeypatch):
     assert not path.exists()
     deps.install_extension(path, hashlib.sha256(b"verified").hexdigest())
     assert path.read_bytes() == b"verified"
+
+
+@pytest.mark.parametrize("failure", ["cold", "unavailable", "denied"])
+def test_polaris_bootstrap_only_retries_timeouts(monkeypatch, failure):
+    from unittest.mock import Mock
+
+    import requests
+
+    from scripts.lakehouse import catalog
+
+    response = Mock()
+    response.json.return_value = {"access_token": "fixture"}
+    call = Mock(side_effect=[requests.ReadTimeout(), response])
+    monkeypatch.setattr(catalog.requests, "post", call)
+    client = {"clientId": "fixture", "clientSecret": "fixture"}
+    if failure == "denied":
+        response.raise_for_status.side_effect = requests.HTTPError()
+        call.side_effect = [response]
+        with pytest.raises(requests.HTTPError):
+            catalog.token(client)
+        assert call.call_count == 1
+        return
+    if failure == "unavailable":
+        call.side_effect = requests.ConnectTimeout()
+        with pytest.raises(requests.ConnectTimeout):
+            catalog.token(client)
+    else:
+        assert catalog.token(client) == "fixture"
+    assert [attempt.kwargs["timeout"] for attempt in call.call_args_list] == [(5, 15), (5, 30)]

@@ -59,6 +59,12 @@ def supervision():
 
     @task
     def reconcile_and_record(results):
+        from pe.axiz.pipelines.jobs.python.ingestion.connections import db
+        from pe.axiz.pipelines.jobs.python.streaming.window_policy import WindowPolicy
+
+        with db() as conn:
+            closed = WindowPolicy.load().expire(conn)
+        print("Ventanas Bronze vencidas reconciliadas", closed)
         return check(results)
 
     reconcile_and_record([spark(), flink()])

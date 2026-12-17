@@ -1,10 +1,12 @@
 """Corte lógico compartido de P06, paginación y marcas UTC de la fuente real."""
 
+import json
 import os
 import secrets
 import subprocess
 import time
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -12,11 +14,13 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from pe.axiz.pipelines.jobs.python.ingestion.masters import encode
 from pe.axiz.pipelines.jobs.python.ingestion.relational import (
     MASTERS,
     extract_full_consistent,
     incremental,
 )
+from pe.axiz.pipelines.jobs.python.processing.conformance import history
 from psycopg import sql
 
 from infrastructure.init.migrate import migrate
@@ -63,7 +67,12 @@ def source(monkeypatch):
                 password=password,
             )
             with psycopg.connect(**connection, autocommit=True) as db:
-                assert migrate(db) == ["V0001__payment_source.sql", "V0002__risk_history.sql"]
+                assert migrate(db) == [
+                    "V0001__payment_source.sql",
+                    "V0002__risk_history.sql",
+                    "V0003__reference_history.sql",
+                    "V0004__authorization_outbox.sql",
+                ]
                 assert migrate(db) == []
                 reader = secrets.token_hex(24)
                 verifier = db.pgconn.encrypt_password(
@@ -76,8 +85,8 @@ def source(monkeypatch):
                 )
                 db.execute("""GRANT USAGE ON SCHEMA payments TO master_reader;
                    GRANT SELECT ON payments.customers,payments.cards,payments.merchants,payments.terminals TO master_reader;
-                   INSERT INTO payments.customers(customer_id,segment,country)
-                     SELECT 'c'||i,'retail','PE' FROM generate_series(1,5) i;
+                   INSERT INTO payments.customers(customer_id,segment,country,monthly_income)
+                     SELECT 'c'||i,'retail','PE',12345.60 FROM generate_series(1,5) i;
                    INSERT INTO payments.cards(card_id,customer_id,product,status)
                      SELECT 'tok_'||i,'c'||i,'debit','ACTIVE' FROM generate_series(1,5) i;
                    INSERT INTO payments.merchants(merchant_id,name_synthetic,mcc,status)
@@ -89,6 +98,57 @@ def source(monkeypatch):
             compose("down", "--volumes", "--timeout", "5")
 
 
+def test_outbox(source):
+    from psycopg.types.json import Jsonb
+
+    from infrastructure.init import outbox
+
+    db, _ = source
+    auth = dict(
+        authorization_id="a1",
+        card_id="tok_1",
+        merchant_id="m1",
+        amount="10.00",
+        currency="PEN",
+        status="APPROVED",
+        source_version=1,
+        occurred_at="2026-01-01T00:00:00-05:00",
+    )
+    payload = outbox.event(auth, "a1")
+    db.execute(
+        "CREATE TEMP TABLE batch AS SELECT authorization_id,card_id,merchant_id,amount,currency,status,occurred_at,NULL::jsonb payload FROM payments.authorizations WITH NO DATA"
+    )
+    db.execute(
+        "INSERT INTO batch VALUES('a1','tok_1','m1',10,'PEN','APPROVED',%s,%s)",
+        (auth["occurred_at"], Jsonb(payload)),
+    )
+    with pytest.raises(RuntimeError), db.transaction(), db.cursor() as cur:
+        outbox.stage(cur, "seed")
+        raise RuntimeError
+    assert db.execute("SELECT count(*) FROM payments.authorizations").fetchone() == (0,)
+    assert db.execute("SELECT count(*) FROM payments.authorization_outbox").fetchone() == (0,)
+    for _ in range(2):
+        with db.transaction(), db.cursor() as cur:
+            outbox.stage(cur, "seed")
+    observed = []
+
+    def lose_ack(rows):
+        observed.extend(rows)
+        raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        outbox.deliver(db, "seed", 1, lambda _: False, lose_ack)
+    assert db.execute("SELECT sent_at FROM payments.authorization_outbox").fetchone() == (None,)
+    outbox.deliver(db, "seed", 1, lambda _: True, observed.extend)
+    outbox.deliver(db, "seed", 1, lambda _: True, observed.extend)
+    assert observed == [("a1", payload)]
+    assert db.execute("SELECT count(sent_at) FROM payments.authorization_outbox").fetchone() == (1,)
+    db.execute("UPDATE payments.customers SET monthly_income=123.45 WHERE customer_id='c1'")
+    assert db.execute(
+        "SELECT effective_at=updated_at,source_version FROM payments.customers WHERE customer_id='c1'"
+    ).fetchone() == (True, 2)
+
+
 def slot_release_ms(db):
     # El backend puede seguir terminando tras el cierre del socket del cliente.
     start = time.monotonic()
@@ -97,6 +157,28 @@ def slot_release_ms(db):
             return round((time.monotonic() - start) * 1000, 2)
         time.sleep(0.02)
     pytest.fail("Slot de replicación retenido después del cierre")
+
+
+@pytest.mark.parametrize("amount", ["0.00", "9999999999999999.99", "0.01", None])
+def test_income_roundtrip(amount):
+    value = None if amount is None else Decimal(amount)
+    raw = dict(
+        customer_id="c1",
+        monthly_income=value,
+        country="PE",
+        segment="retail",
+        updated_at="2026-01-01T05:00:00Z",
+        source_version=1,
+    )
+    payload = json.loads(encode([raw]))
+    assert payload[0]["monthly_income"] == amount
+    assert history("customers", payload)[0]["monthly_income"] == value
+
+
+@pytest.mark.parametrize("value", ["Infinity", "-Infinity", "NaN"])
+def test_reject_nonfinite_income(value):
+    with pytest.raises(TypeError, match="Tipo de maestro"):
+        encode({"monthly_income": Decimal(value)})
 
 
 def test_consistency(source):
@@ -115,6 +197,8 @@ def test_consistency(source):
         observed[table].extend(rows)
 
     cut, point, tables = extract_full_consistent(config, collect, page_size=2, timeout=30)
+    customers = json.loads(encode(observed["customers"]))
+    assert [row["monthly_income"] for row in customers] == ["12345.60"] * 5
     assert len(tables) == 4 and all(t.pages == 3 and t.rows == 5 for t in tables.values())
     assert all(row["source_version"] == 1 for values in observed.values() for row in values)
     assert db.execute(

@@ -2,7 +2,9 @@
 
 import json
 
-from .model import VIEWS
+from .model import RISK_VIEWS, VIEWS
+
+PUBLIC_VIEWS = {**VIEWS, **RISK_VIEWS}
 
 FUNCTIONS = {"sum", "avg", "count", "max", "min", "round", "dense_rank", "date_trunc"}
 OPERATORS = {"=", "<", ">", "<=", ">=", "<>", "+", "-", "*", "/"}
@@ -56,7 +58,7 @@ def check(sql):
     relation = root["fromClause"][0].get("RangeVar", {})
     view = relation.get("relname")
     if (
-        view not in VIEWS
+        view not in PUBLIC_VIEWS
         or relation.get("schemaname") != "semantic"
         or "alias" in relation
         or "catalogname" in relation
@@ -65,7 +67,7 @@ def check(sql):
     limit = root.get("limitCount", {}).get("A_Const", {}).get("ival", {}).get("ival", 0)
     if not 1 <= limit <= 1000 or root.get("limitOption") != "LIMIT_OPTION_COUNT":
         raise ValueError("QUERY_BUDGET_EXCEEDED")
-    fields = VIEWS[view][1]
+    fields = PUBLIC_VIEWS[view][1]
 
     def one(seq):
         if len(seq) != 1:

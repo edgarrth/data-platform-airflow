@@ -7,9 +7,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from scripts.acceptance import MATRIX
 from scripts.evidence import ROOT
 
 FOLDERS = (
+    ".github",
     "environments",
     "infrastructure",
     "locks",
@@ -17,9 +19,9 @@ FOLDERS = (
     "pipelines",
     "platform",
     "scripts",
+    "semantic",
     "simulators",
     "tests",
-    ".validation/implementacion-v2.13",
 )
 FILES = (
     "Makefile",
@@ -29,7 +31,6 @@ FILES = (
     ".gitignore",
     ".env.example",
 )
-DESIGN = ".validation/definitions/diseno-tecnicov2.13.md"
 GENERATED = {"infrastructure/requests/airflow/settlements-ingestion.json"}
 SKIP = {"__pycache__", "build", "dist", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
 MAIL = re.compile(rb"[a-zA-Z0-9._%+-]+@(?:gmail|hotmail|outlook)\.com", re.I)
@@ -39,7 +40,7 @@ PRIVATE = re.compile(
 
 
 def collect():
-    paths = [ROOT / f for f in (*FILES, DESIGN)]
+    paths = [ROOT / f for f in FILES]
     for folder in FOLDERS:
         paths.extend(f for f in (ROOT / folder).rglob("*") if f.is_file())
     for p in sorted(paths):
@@ -57,8 +58,6 @@ def collect():
         ):
             raise ValueError(f"Ruta prohibida en el paquete {local}")
         data = p.read_bytes()
-        if local.as_posix() == DESIGN:
-            data = MAIL.sub(b"operaciones@lab.invalid", data)
         if PRIVATE.search(data) or MAIL.search(data):
             raise ValueError(f"Revisar contenido privado de {local}")
         yield local.as_posix(), data
@@ -68,14 +67,27 @@ def sha(content):
     return hashlib.sha256(content).hexdigest()
 
 
+def review_archive(path, secrets):
+    with ZipFile(path) as archive:
+        found = any(
+            s in data
+            for name in archive.namelist()
+            for data in [archive.read(name)]
+            for s in secrets
+        )
+    if found:
+        raise ValueError("Credencial local encontrada en el candidato")
+    return dict(checked=len(secrets), found=found, candidate=sha(path.read_bytes()))
+
+
 def build(path):
     content = dict(collect())
+    hashes = {name: sha(data) for name, data in content.items()}
     metadata = {
         "status": "CANDIDATE",
         "design": "2.13",
-        "original_design_sha256": sha((ROOT / DESIGN).read_bytes()),
-        "notice": "El documento de diseño distribuido sustituye el correo personal por una dirección de laboratorio. G6 pendiente.",
-        "sha256": {name: sha(data) for name, data in content.items()},
+        "acceptance_matrix_sha256": hashes[MATRIX.relative_to(ROOT).as_posix()],
+        "sha256": hashes,
     }
     content["MANIFEST.json"] = json.dumps(
         metadata, sort_keys=True, indent=2, ensure_ascii=False
@@ -100,10 +112,18 @@ def main():
     dest = ROOT / "artifacts/release"
     dest.mkdir(parents=True, exist_ok=True)
     path = dest / "edep-airflow-poc-0.1.0-candidate.zip"
-    digest = build(path)
-    with TemporaryDirectory() as tmp:
-        if build(Path(tmp) / path.name) != digest:
+    source = ROOT / ".secrets/platform/source/metrics"
+    secrets = [source.read_bytes().strip()] if source.is_file() else []
+    if any(len(s) < 32 for s in secrets):
+        raise ValueError("Credencial de Grafana inválida")
+    with TemporaryDirectory(dir=dest) as tmp:
+        staged = Path(tmp) / path.name
+        digest = build(staged)
+        audit = review_archive(staged, secrets)
+        if build(staged) != digest:
             raise ValueError("Paquete no reproducible")
+        staged.replace(path)
+    path.with_suffix(".zip.audit.json").write_text(json.dumps(audit))
     path.with_suffix(".zip.sha256").write_text(f"{digest}  {path.name}\n")
     print(path.relative_to(ROOT), digest)
 

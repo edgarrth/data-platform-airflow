@@ -27,6 +27,65 @@ def matching(conn):
     return {name: cuts[name]["plan"] for name in ("payments", "settlements")}
 
 
+def reconciliation_state(conn, cut):
+    return conn.execute(
+        """SELECT r.reconciliation_id,r.outcome,r.emitted_at,
+            EXISTS(SELECT 1 FROM control.gold_candidate g
+                   WHERE g.reconciliation_id=r.reconciliation_id AND g.built_at IS NOT NULL)
+        FROM control.financial_reconciliation r WHERE r.payments=%s AND r.settlements=%s""",
+        (cut["payments"], cut["settlements"]),
+    ).fetchone()
+
+
+def ready_cut(conn, conf):
+    cut = matching(conn)
+    if not cut or ("recovery_cut" in conf and conf["recovery_cut"] != cut):
+        return None
+    state = reconciliation_state(conn, cut)
+    return cut if not state or not (state[2] or state[3]) else None
+
+
+def pending_cut(conn):
+    cut = matching(conn)
+    if not cut:
+        return None
+    # Dar tiempo a los dos productores para que se procese el evento nativo.
+    old_enough = conn.execute(
+        """SELECT count(*)=2 FROM control.silver_commit
+        WHERE plan_id IN (%s,%s) AND committed_at <= clock_timestamp()-interval '2 minutes'""",
+        (cut["payments"], cut["settlements"]),
+    ).fetchone()[0]
+    if not old_enough:
+        return None
+    state = reconciliation_state(conn, cut)
+    if state and (state[1] != "PASS" or state[2] or state[3]):
+        return None
+    return cut
+
+
+def can_publish(conn, cut, key):
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        if matching(conn) != cut:
+            return False
+        state = reconciliation_state(conn, cut)
+        return bool(
+            state and str(state[0]) == key and state[1] == "PASS" and not (state[2] or state[3])
+        )
+
+
+def confirm_publication(conn, key):
+    row = conn.execute(
+        """UPDATE control.financial_reconciliation
+        SET emitted_at=coalesce(emitted_at, clock_timestamp())
+        WHERE reconciliation_id=%s AND outcome='PASS' RETURNING emitted_at""",
+        (key,),
+    ).fetchone()
+    if row is None:
+        raise ValueError("No existe una conciliación aprobada que confirmar")
+    return row[0]
+
+
 def totals(target, cut, name):
     if name == "payments":
         fields = "sum((payload->>'amount')::numeric),0,0,0,0"
@@ -110,6 +169,33 @@ def candidate(conn):
         ).fetchone()
         if not row:
             return None
+        from ..governance.fields import RISK_MARTS
+        from ..ml.datasets import verified_dataset
+
+        historical = conn.execute(
+            """SELECT dataset_id FROM ml_control.dataset
+               WHERE step='P26' AND manifest->'catalog' ?& %s::text[]
+               ORDER BY committed_at DESC,dataset_id DESC LIMIT 1""",
+            (list(RISK_MARTS.values()),),
+        ).fetchone()
+        if historical:
+            risk_id = historical[0]
+            _, risk = verified_dataset(conn, risk_id)
+            cuts["risk_history"] = dict(
+                plan=str(risk_id),
+                snapshots={},
+                parents={},
+                marts={name: risk[name]["snapshot"] for name in RISK_MARTS.values()},
+            )
+            measured = conn.execute(
+                """SELECT c.publication_id,c.snapshot_id FROM ml_control.risk_aggregate_commit c
+                   JOIN ml_control.risk_aggregate_plan p USING(publication_id)
+                   ORDER BY c.committed_at DESC,c.publication_id DESC LIMIT 1"""
+            ).fetchone()
+            if measured:
+                cuts["risk_evaluation"] = dict(
+                    plan=str(measured[0]), snapshots={}, parents={}, source_snapshot=measured[1]
+                )
         sha = digest(cuts)
         conn.execute(
             """INSERT INTO control.gold_candidate(release_id,reconciliation_id,silver,input_hash)

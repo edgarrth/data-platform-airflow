@@ -16,7 +16,7 @@ from pe.axiz.data_engineering.security.crypto.keysets import KeyUnavailable
 from psycopg import sql
 
 from infrastructure.init.crypto import directories
-from infrastructure.init.roles import PREVIEW_ROLES, ensure_preview_roles
+from infrastructure.init.roles import PREVIEW_ROLES, ensure_incident_roles, ensure_preview_roles
 from scripts.evidence import ROOT
 
 COMPOSE = ROOT / "tests/integration/custody/compose.yaml"
@@ -104,6 +104,8 @@ class Lab:
                 conn, {name: (self.private / name).read_text() for name in PREVIEW_ROLES}
             )
             ensure_preview_roles(conn, {})
+            ensure_incident_roles(conn)
+            conn.execute("CREATE ROLE ingest NOLOGIN")
             verifier = conn.pgconn.encrypt_password(
                 (self.private / "initializer").read_bytes(), b"platform_init", b"scram-sha-256"
             )

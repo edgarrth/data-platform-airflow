@@ -30,7 +30,11 @@ class Baseline:
     version: int = 1
 
     def __post_init__(self):
-        if self.scale not in SCALES or not 1 <= self.days <= 366 or self.scenario != "baseline":
+        if (
+            self.scale not in SCALES
+            or not 1 <= self.days <= 366
+            or self.scenario not in ("baseline", "risk_stress_v1", "risk_concept_drift_v1")
+        ):
             raise ValueError("Escenario o ventana no soportados")
 
     @property

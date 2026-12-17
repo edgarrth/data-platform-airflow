@@ -1,3 +1,4 @@
 **
+!artifacts/airflow-deps/**
 !artifacts/crypto-deps/**
 !artifacts/watcher/**

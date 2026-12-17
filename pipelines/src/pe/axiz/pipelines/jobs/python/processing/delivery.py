@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import re
+import stat
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
@@ -84,7 +85,7 @@ def obligations(db, target):
     return rows
 
 
-def pending(db, rows):
+def pending(db, rows, *, conflicts=None):
     states = {
         (a, b): s
         for a, b, s in db.execute(
@@ -100,7 +101,9 @@ def pending(db, rows):
         if state != "DELIVERED":
             seen.add(series)
             if state == "CONFLICT":
-                raise Conflict("Revisión en conflicto")
+                if conflicts is not None:
+                    conflicts.add(row[:2])
+                continue
             yield row
 
 
@@ -140,14 +143,14 @@ def checksum(stream):
 def prepare(db, target, s3, row):
     pub, dest, contract, scenario, dataset, start, end, revision = row
     if (
-        dest != "sftp_out"
+        not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", dest)
         or contract != "1"
         or dataset != "settlements"
         or not re.fullmatch(r"[a-z0-9_-]{1,48}", scenario)
     ):
         raise ValueError("Receptor o contrato no configurado")
     previous = db.execute(
-        """SELECT artifact,remote_path,size_bytes,checksum,row_count FROM control.delivery_registry
+        """SELECT artifact,remote_path,size_bytes,checksum,row_count,fencing_token FROM control.delivery_registry
         WHERE publication_id=%s AND target_id=%s AND state='PREPARED'""",
         row[:2],
     ).fetchone()
@@ -172,13 +175,14 @@ def prepare(db, target, s3, row):
         except ClientError as exc:
             if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
                 raise
-    receipt = (key, "/outbound/" + name, size, sha, count)
+    folder = "/outbound" if dest == "sftp_out" else "/outbound/" + dest
+    receipt = (key, folder + "/" + name, size, sha, count)
     db.execute(
         """INSERT INTO control.delivery_registry(publication_id,target_id,artifact,remote_path,size_bytes,checksum,row_count)
       VALUES(%s,%s,%s,%s,%s,%s,%s)""",
         (*row[:2], *receipt),
     )
-    return receipt
+    return (*receipt, 0)
 
 
 def matches(sftp, path, size, sha):
@@ -192,6 +196,16 @@ def matches(sftp, path, size, sha):
         if checksum(stream) != sha:
             raise Conflict("Hash remoto incompatible")
     return True
+
+
+def ensure_directory(sftp, directory):
+    try:
+        info = sftp.lstat(directory)
+    except FileNotFoundError:
+        sftp.mkdir(directory, mode=0o700)
+        info = sftp.lstat(directory)
+    if not stat.S_ISDIR(info.st_mode):
+        raise Conflict("Directorio de recepción incompatible")
 
 
 def transfer(s3, sftp, receipt):
@@ -223,23 +237,32 @@ def deliver():
     with control() as db, reader() as target, closing(storage()) as s3:
         db.execute("SELECT pg_advisory_lock(hashtextextended('edep.delivery',0))")
         rows = obligations(db, target)
-        while row := next(pending(db, rows), None):
+        conflicts = set()
+        while row := next(pending(db, rows, conflicts=conflicts), None):
             receipt = prepare(db, target, s3, row)
             try:
                 with outbound() as sftp:
-                    result = transfer(s3, sftp, receipt)
+                    if row[1] != "sftp_out":
+                        ensure_directory(sftp, "/outbound/" + row[1])
+                    result = transfer(s3, sftp, receipt[:5])
             except Conflict:
-                db.execute(
+                conflict = db.execute(
                     """UPDATE control.delivery_registry SET state='CONFLICT'
-                    WHERE publication_id=%s AND target_id=%s AND state='PREPARED'""",
-                    row[:2],
+                    WHERE publication_id=%s AND target_id=%s AND checksum=%s AND fencing_token=%s AND state='PREPARED'""",
+                    (*row[:2], receipt[3], receipt[5]),
                 )
-                raise
-            db.execute(
+                if conflict.rowcount != 1:
+                    raise ValueError("La obligación cambió al registrar el conflicto") from None
+                continue
+            confirmed = db.execute(
                 """UPDATE control.delivery_registry SET state='DELIVERED',acknowledged_at=clock_timestamp()
-                WHERE publication_id=%s AND target_id=%s AND checksum=%s AND state='PREPARED'""",
-                (*row[:2], receipt[3]),
+                WHERE publication_id=%s AND target_id=%s AND checksum=%s AND fencing_token=%s AND state='PREPARED'""",
+                (*row[:2], receipt[3], receipt[5]),
             )
+            if confirmed.rowcount != 1:
+                raise ValueError("No se confirmó la entrega preparada")
             print("SFTP", result, row[0], receipt[4], receipt[3].hex())
             completed += 1
+        if conflicts:
+            raise Conflict(f"Quedaron {len(conflicts)} revisiones en conflicto")
     return completed

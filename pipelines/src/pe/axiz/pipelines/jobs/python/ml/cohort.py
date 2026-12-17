@@ -28,11 +28,15 @@ def identity(name, key, contract, family, entity, instant):
     ).hex()
 
 
-def weekly(data, scores, cutoff, horizon):
+def mature_week(cutoff, horizon):
     # El último domingo cerrado excluye la semana con horizonte aún abierto.
     last = cutoff - timedelta(days=horizon)
     end = last - timedelta(days=(last.weekday() + 1) % 7)
-    start = end - timedelta(days=6)
+    return end - timedelta(days=6), end
+
+
+def weekly(data, scores, cutoff, horizon):
+    start, end = mature_week(cutoff, horizon)
     eligible = data[data.t0.between(start, end) & data.source_id.isin(scores)]
     labelled = eligible[eligible.label.notna() & (eligible.label_available_at <= cutoff)]
     return labelled, dict(
@@ -42,6 +46,18 @@ def weekly(data, scores, cutoff, horizon):
         pending=len(eligible) - len(labelled),
         coverage=len(labelled) / max(1, len(eligible)),
     )
+
+
+def observed_scores(data, predictions):
+    scores = {(row[0], row[5]): row[1] for row in predictions}
+    if len(scores) != len(predictions):
+        raise ValueError("Varias predicciones vigentes corresponden a la misma observación y corte")
+    values = [
+        scores.get((source, instant))
+        for source, instant in zip(data.source_id, data.t0, strict=True)
+    ]
+    observed = data.assign(prediction_score=values)
+    return observed[observed.prediction_score.notna()]
 
 
 def performance(metrics, reference, family, policy):

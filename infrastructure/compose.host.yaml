@@ -1,5 +1,7 @@
 # Sólo para Fedora WSL. Los listeners internos conservan sus nombres de servicio.
 services:
+  prometheus:
+    extra_hosts: ["source-api:host-gateway"]
   postgres-platform:
     networks: [ui-net]
     ports: ["127.0.0.1:15432:5432"]
@@ -32,14 +34,14 @@ services:
     networks: [ui-net]
     ports: ["127.0.0.1:8181:8181"]
   spark-master:
-    networks: [ui-net]
+    networks: !override [ui-net]
     ports: ["127.0.0.1:7077:7077"]
     extra_hosts: ["host.docker.internal:host-gateway"]
   spark-worker-1:
-    networks: [ui-net]
+    networks: !override [ui-net]
     extra_hosts: ["host.docker.internal:host-gateway"]
   spark-worker-2:
-    networks: [ui-net]
+    networks: !override [ui-net]
     extra_hosts: ["host.docker.internal:host-gateway"]
   otel-collector:
     networks: [ui-net]

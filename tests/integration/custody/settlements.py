@@ -16,6 +16,7 @@ from pe.axiz.data_engineering.security.crypto.keysets import KeyProvider, KeyUna
 from pe.axiz.pipelines.jobs.python.ingestion import protected
 from pe.axiz.pipelines.jobs.python.ingestion import sftp_control as control
 from pe.axiz.pipelines.jobs.python.processing import ledger
+from pe.axiz.pipelines.jobs.python.processing.plans import settlement_publications
 from pe.axiz.pipelines.jobs.python.processing.quality import Link, Reference
 from pe.axiz.simulators.generator.settlements import scenario, source_csv
 
@@ -57,6 +58,12 @@ def check_plans(conn, s3, provider, version, route, baseline, revision):
     assert status == "APPROVED" and sum(r.net_amount for r in rows) == 310
     assert len(rows) == 2 and all(r.beneficiary_account_ciphertext for r in rows)
     approved_rows = rows
+    assert measure(baseline, "baseline")[0] == first
+    assert conn.execute(
+        """SELECT count(*),bool_and(complete AND expected=observed),sum(observed)
+        FROM ops_reporting.quality_coverage WHERE plan_id=%s""",
+        (first,),
+    ).fetchone() == (6, True, 8)
     second, status, rows = measure(revision, "wrong_net", previous=first)
     assert status == "BLOCKED" and not rows
     assert ledger.close(conn, second) == "BLOCKED"
@@ -88,12 +95,64 @@ def check_plans(conn, s3, provider, version, route, baseline, revision):
             (empty,),
         )
     assert ledger.close(conn, empty) == "BLOCKED"
+    assert conn.execute(
+        """SELECT count(*),sum(observed),bool_or(complete) FROM ops_reporting.quality_coverage
+        WHERE plan_id=%s""",
+        (empty,),
+    ).fetchone() == (6, 0, False)
+    third, status, _ = measure(baseline, "recovered", previous=second)
+    assert third != first and status == "APPROVED"
+    assert conn.execute(
+        """SELECT count(recovery_evaluation_id) FROM ops_reporting.quality_findings
+        WHERE plan_id=%s""",
+        (second,),
+    ).fetchone() == (2,)
     return {
         "baseline": str(first),
         "wrong_net": str(second),
-        "results": 24,
+        "recovered": str(third),
+        "results": 32,
         "net_pen": "310.00",
     }, approved_rows
+
+
+def check_incident(conn, blocked, approved):
+    incident, recovery = conn.execute(
+        """SELECT evaluation_id,recovery_evaluation_id
+        FROM ops_reporting.quality_findings WHERE plan_id=%s AND dimension='accuracy'""",
+        (blocked,),
+    ).fetchone()
+    query = "SELECT incident_status,assigned_by,resolved_by FROM ops_reporting.quality_traceability WHERE incident_id=%s"
+    resolve = """INSERT INTO control.incident_resolution(incident_id,recovery_evaluation_id,root_cause,corrective_action_ref)
+            VALUES (%s,%s,'Neto inconsistente en el archivo de prueba',%s)"""
+    assert conn.execute(query, (incident,)).fetchone() == ("OPEN", None, None)
+    conn.execute("CREATE ROLE test_steward IN ROLE quality_steward,quality_owner")
+    conn.execute("CREATE ROLE test_owner IN ROLE quality_owner")
+    try:
+        conn.execute("SET SESSION AUTHORIZATION test_steward")
+        conn.execute(
+            """INSERT INTO control.incident_assignment(incident_id,incident_assignee_ref,severity,
+            observed_business_impact,target_resolution_at) VALUES (%s,'finance_data','HIGH',
+            'Publicación bloqueada en el laboratorio',clock_timestamp()+interval '1 day')""",
+            (incident,),
+        )
+        assert conn.execute(query, (incident,)).fetchone() == ("ASSIGNED", "test_steward", None)
+        with pytest.raises(psycopg.errors.RaiseException):
+            conn.execute(resolve, (incident, recovery, str(approved)))
+        conn.execute("RESET SESSION AUTHORIZATION")
+        conn.execute("SET SESSION AUTHORIZATION test_owner")
+        with pytest.raises(psycopg.errors.RaiseException):
+            conn.execute(resolve, (incident, incident, str(approved)))
+        conn.execute(resolve, (incident, recovery, str(approved)))
+        assert conn.execute(query, (incident,)).fetchone() == (
+            "RESOLVED",
+            "test_steward",
+            "test_owner",
+        )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM control.incident_resolution")
+    finally:
+        conn.execute("RESET SESSION AUTHORIZATION")
 
 
 def stabilize(conn, sftp, route):
@@ -116,7 +175,7 @@ def upload(producer, data):
     producer.utime(PATH, (1767243600, 1767243600))
 
 
-def test_sftp_replacement():
+def test_sftp_replacement(monkeypatch):
     route = control.Route.load(
         ROOT / "infrastructure/config/sftp/ingestion.yaml", dotenv_values(ROOT / ".env.example")
     )
@@ -156,7 +215,32 @@ def test_sftp_replacement():
         conn.execute("UPDATE control.sftp_observation SET rehash_due_at=now()-interval '1s'")
         reserved = control.rehash_due(conn, route, "check")
         assert not control.rehash_due(conn, route, "competitor")
+        reread = protected.reread
+
+        def expire_during_read(sftp, row, settings):
+            result = reread(sftp, row, settings)
+            conn.execute(
+                "UPDATE control.sftp_observation SET lease_until=clock_timestamp()-interval '1s'"
+                " WHERE candidate_id=%s",
+                (row["candidate_id"],),
+            )
+            return result
+
+        with monkeypatch.context() as fault:
+            fault.setattr(protected, "reread", expire_during_read)
+            assert protected.rehash(conn, reader, route, "check", reserved) == {
+                "verified": 0,
+                "changed": 0,
+            }
+        assert conn.execute(
+            "SELECT count(*) FROM control.sftp_observation WHERE current_generation AND status='RAW_COMMITTED'"
+        ).fetchone() == (1,)
+        assert control.rehash_due(conn, route, "competitor") == reserved
         assert protected.rehash(conn, reader, route, "check", reserved) == {
+            "verified": 0,
+            "changed": 0,
+        }
+        assert protected.rehash(conn, reader, route, "competitor", reserved) == {
             "verified": 0,
             "changed": 1,
         }
@@ -169,6 +253,24 @@ def test_sftp_replacement():
         quality, approved_rows = check_plans(
             conn, s3, provider, registry.active, route, ids[0], updated[0]
         )
+        with lab.connection("platform_control", admin=True) as admin:
+            check_incident(admin, quality["wrong_net"], quality["recovered"])
+            permit = """INSERT INTO control.settlement_source_revision
+                        (capture_id,previous_quality_plan_id,variant)
+                        VALUES (%s,%s,'wrong_net')"""
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), admin.transaction():
+                admin.execute("SET LOCAL SESSION AUTHORIZATION ingest")
+                admin.execute(permit, (updated[0], quality["baseline"]))
+            with pytest.raises(psycopg.errors.RaiseException), admin.transaction():
+                admin.execute("SET LOCAL SESSION AUTHORIZATION quality_owner")
+                admin.execute(permit, (ids[0], quality["wrong_net"]))
+            with admin.transaction():
+                admin.execute("SET LOCAL SESSION AUTHORIZATION quality_owner")
+                admin.execute(permit, (updated[0], quality["baseline"]))
+            [current] = settlement_publications(admin)
+            assert current["batch"] == str(updated[0])
+            assert current["previous_quality_plan"] == quality["baseline"]
+            assert current["variant"] == "wrong_net"
         protected.check_object(
             s3,
             receipt["object_uri"].removeprefix("s3://bronze/"),

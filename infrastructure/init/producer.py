@@ -10,14 +10,16 @@ from uuid import uuid4
 from confluent_kafka import Producer
 from pe.axiz.simulators.generator.baseline import Baseline, encode
 
-from infrastructure.init.runtime import kafka
+from infrastructure.init.runtime import flush_pending, kafka
 
 
 def main():
     stop = Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    producer = Producer({**kafka("producer"), "enable.idempotence": True})
+    producer = Producer(
+        {**kafka("producer"), "enable.idempotence": True, "message.timeout.ms": 25000}
+    )
     pulse = Path("/tmp/producer.live")
     run = uuid4().hex
     budget = int(os.getenv("EVENT_BUDGET", "360"))
@@ -44,7 +46,7 @@ def main():
             value=encode(event),
             on_delivery=lambda err, _msg: failures.append(err.code()) if err else None,
         )
-        if producer.flush(10) or failures:
+        if not flush_pending(producer) or failures:
             raise RuntimeError("Kafka sin confirmación")
         pulse.touch()
         delivered += 1

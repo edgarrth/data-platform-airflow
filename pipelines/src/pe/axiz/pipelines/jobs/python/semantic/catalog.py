@@ -3,12 +3,15 @@
 import re
 from contextlib import closing
 
+from ..governance.bindings import publish as publish_table
+from ..governance.bindings import verify_contract, verify_table
 from ..governance.catalog import Catalog
+from ..governance.fields import RISK_EVALUATION_MART
 from ..governance.inventory import BASE
-from .model import VIEWS
+from ..governance.lineage import reconcile
+from .model import RISK_VIEWS, VIEWS, views_for
 
 PREFIX = "edep_pg.warehouse."
-DERIVED = {"eligible_flag": "status", "approved_flag": "status", "status": "unexplained"}
 
 
 def columns(fields):
@@ -24,59 +27,37 @@ def columns(fields):
         yield field
 
 
-def edge(c, source, dest, fields):
-    names = {col["name"]: col["fullyQualifiedName"] for col in source["columns"]}
-    links = []
-    for col in dest["columns"]:
-        name = col["name"]
-        original = fields[name][0]
-        if original not in names:
-            original = DERIVED.get(name)
-        if original in names:
-            links.append(dict(fromColumns=[names[original]], toColumn=col["fullyQualifiedName"]))
-    c.put(
-        "lineage",
-        edge=dict(
-            fromEntity=dict(type="table", id=source["id"]),
-            toEntity=dict(type="table", id=dest["id"]),
-            lineageDetails=dict(columnsLineage=links),
-        ),
-    )
-    graph = c.get("lineage/table/" + dest["id"], upstreamDepth=1, downstreamDepth=0)
-    if not any(e["fromEntity"] == source["id"] for e in graph["upstreamEdges"]):
-        raise ValueError("Linaje semántico incompleto")
+def release_views(db, key):
+    row = db.execute(
+        "SELECT body->'snapshot_ids' FROM ops.semantic_manifest WHERE semantic_release_id=%s",
+        (key,),
+    ).fetchone()
+    if not row:
+        raise ValueError("Falta el manifiesto semántico")
+    return views_for(row[0]), RISK_EVALUATION_MART in row[0]
 
 
-def inspect(key, *, active=False, publish=False):
+def inspect(key, *, active=False, publish=False, selection=None):
     results = {}
     schema = "semantic" if active else "semantic_candidate"
+    views, model_metrics = (VIEWS, False) if selection is None else selection
     with closing(Catalog()) as c:
-        owner = c.entity("users", "edep_publisher")
-        for name, (src, fields) in VIEWS.items():
+        for name, (src, fields) in views.items():
             fqn = PREFIX + schema + "." + name
             cols = list(columns(fields))
             desc = f"Vista de pagos sintéticos. Origen Gold {src}. Versión semántica {key}. Los importes requieren moneda. Recalcular tasas sobre sus componentes."
             if publish:
-                c.put(
-                    "tables",
+                item = publish_table(
+                    c,
                     name=name,
                     tableType="View",
                     databaseSchema=PREFIX + schema,
                     columns=cols,
-                    domains=["PagosEDEP"],
-                    dataProducts=["EdepPagos"],
-                    owners=[dict(id=owner["id"], type="user")],
                     description=desc,
-                    tags=[
-                        dict(
-                            tagFQN="EdepProteccion.Sintetico",
-                            source="Classification",
-                            labelType="Manual",
-                            state="Confirmed",
-                        )
-                    ],
                 )
-            item = c.entity("tables", fqn, fields="owners,domains,tags,dataProducts")
+            else:
+                item = c.entity("tables", fqn, fields="columns,owners,domains,tags,dataProducts")
+                verify_table(item)
             if item.get("description") != desc or not all(
                 item.get(k) for k in ("owners", "domains", "tags", "dataProducts")
             ):
@@ -95,19 +76,18 @@ def inspect(key, *, active=False, publish=False):
             if not contract:
                 raise ValueError("Falta contrato " + name)
             doc = c.get("dataContracts/" + contract["id"])
-            for actual in (item["columns"], doc["schema"]):
-                if [(v["name"], v["dataType"], v["dataTypeDisplay"]) for v in actual] != [
-                    (v["name"], v["dataType"], v["dataTypeDisplay"]) for v in cols
-                ]:
-                    raise ValueError("Contrato divergente " + name)
+            verify_contract(item, doc)
+            if [(v["name"], v["dataType"], v["dataTypeDisplay"]) for v in item["columns"]] != [
+                (v["name"], v["dataType"], v["dataTypeDisplay"]) for v in cols
+            ]:
+                raise ValueError("Contrato semántico divergente " + name)
             source = c.entity("tables", BASE + "gold." + src)
-            if publish:
-                edge(c, source, item, fields)
-            else:
-                graph = c.get("lineage/table/" + item["id"], upstreamDepth=1, downstreamDepth=0)
-                if not any(e["fromEntity"] == source["id"] for e in graph["upstreamEdges"]):
-                    raise ValueError("Linaje ausente")
+            reconcile(c, source, item, write=publish)
             results[name] = dict(table=item["id"], contract=doc["id"], source=source["id"])
+            if model_metrics and name in RISK_VIEWS:
+                metrics = c.entity("tables", BASE + "gold." + RISK_EVALUATION_MART)
+                reconcile(c, metrics, item, write=publish)
+                results[name]["model_source"] = metrics["id"]
     return results
 
 
@@ -117,10 +97,15 @@ def acknowledge(db, key):
         (key,),
     ).fetchone():
         raise ValueError("STALE_RELEASE")
-    inspect(key, active=True, publish=True)
-    db.execute(
+    inspect(key, active=True, publish=True, selection=release_views(db, key))
+    confirmed = db.execute(
         """UPDATE ops.semantic_manifest SET acknowledged_at=coalesce(acknowledged_at,clock_timestamp())
-      WHERE semantic_release_id=%s AND published_at IS NOT NULL""",
+      WHERE semantic_release_id=%s AND published_at IS NOT NULL
+        AND EXISTS(SELECT 1 FROM ops.active_semantic_release a WHERE a.model='payments'
+        AND a.semantic_release_id=ops.semantic_manifest.semantic_release_id)
+        RETURNING semantic_release_id""",
         (key,),
-    )
+    ).fetchone()
+    if not confirmed:
+        raise ValueError("STALE_RELEASE")
     return key

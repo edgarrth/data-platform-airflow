@@ -6,8 +6,10 @@ from contextlib import closing
 from psycopg.types.json import Jsonb
 from pyspark.sql import functions as F
 
+from ..python.processing.conformance import Rejection, history, key_map
 from ..python.processing.plans import digest
 from . import facts, runtime, sources
+from .incremental import materialize
 
 SCHEMAS = {
     "customers": "customer_id string,segment string,country string,source_version bigint,updated_at string,deleted boolean",
@@ -18,6 +20,9 @@ SCHEMAS = {
     "fx_rates": "business_id string,currency string,target_currency string,business_date date,rate decimal(18,8)",
 }
 KEYS = {
+    "merchant_history": "record_id",
+    "customer_history": "record_id",
+    "entity_key_map": "mapping_id",
     "customers": "customer_id",
     "merchants": "merchant_id",
     "cards": "card_id",
@@ -33,25 +38,93 @@ KEYS = {
 
 def references(spark, db, s3, inputs):
     values = sources.references(db, s3, inputs)
+    # Las primeras semillas del laboratorio se publicaron sin effective_at.
+    # El calendario del lote REST congelado comienza el primer día de esa semilla.
+    import re
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+
+    from ..python.operations.historical import protect_merchant_history
+    from ..python.processing.conformance import utc
+
+    with runtime.warehouse() as target:
+        protect_merchant_history(db, target, inputs, values["merchants"].values())
+    if not values["fx_rates"]:
+        raise Rejection("EMPTY_REFERENCE", {"_entity": "fx_rates"})
+    origin = datetime.combine(
+        min(r["business_date"] for r in values["fx_rates"].values()),
+        time.min,
+        tzinfo=ZoneInfo("America/Lima"),
+    )
+    patterns = {
+        "customer_id": "CUST-[0-9]{6}",
+        "merchant_id": "MER-[0-9]{5}",
+        "terminal_id": "TERM-[0-9]{6}",
+        "card_id": "tok_[0-9]{6}",
+    }
     frames = {}
+    timelines = {}
     for name, schema in SCHEMAS.items():
         if not values[name]:
-            raise ValueError("Falta entrada de referencia " + name)
-        df = spark.createDataFrame(list(values[name].values()), schema)
+            raise Rejection("EMPTY_REFERENCE", {"_entity": name})
+        rows = list(values[name].values())
         key = KEYS[name]
-        if "source_version" in df.columns:
-            from pyspark.sql.window import Window
-
-            by_key = Window.partitionBy(key).orderBy("source_version")
-            df = df.withColumn("valid_from", F.col("updated_at").cast("timestamp")).withColumn(
-                "valid_to", F.lead("valid_from").over(by_key)
-            )
-            df = df.withColumn("is_current", F.col("valid_to").isNull())
-            if "deleted" in df.columns:
-                df = df.withColumn("is_current", F.col("is_current") & ~F.col("deleted"))
-            df = df.withColumn("record_id", F.concat_ws(":", key, "source_version"))
+        if key in patterns:
+            for row in rows:
+                if (
+                    "effective_at" not in row
+                    and row["source_version"] == 1
+                    and re.fullmatch(patterns[key], row[key])
+                ):
+                    row["effective_at"] = origin
+        if name in ("customers", "merchants"):
+            timeline = history(name, rows)
+            timelines[name] = timeline
+            extra = "valid_from timestamp,valid_to timestamp,is_current boolean,record_id string"
+            extended = schema + "," + extra + ",attribute_hash string,source_system string"
+            if name == "customers":
+                extended += ",monthly_income decimal(18,2)"
+            versions = spark.createDataFrame(timeline, extended)
+            frames[name[:-1] + "_history"] = (versions, "record_id")
+            df = versions.drop("attribute_hash", "source_system", "monthly_income")
             key = "record_id"
+        else:
+            if name in {"cards", "terminals"}:
+                for row in rows:
+                    row["valid_from"] = utc(
+                        row.get("deleted_at") or row.get("effective_at") or row["updated_at"], row
+                    )
+                    row["_deleted"] = row.get("deleted_at") is not None
+                schema += ",valid_from timestamp,_deleted boolean"
+            df = spark.createDataFrame(rows, schema)
+            if "source_version" in df.columns:
+                from pyspark.sql.window import Window
+
+                by_key = Window.partitionBy(key).orderBy("valid_from", "source_version")
+                df = df.withColumn("valid_to", F.lead("valid_from").over(by_key))
+                if df.where("valid_from IS NULL OR valid_to<=valid_from").take(1):
+                    raise Rejection("OVERLAPPING_HISTORY", {"_entity": name})
+                df = (
+                    df.where("NOT _deleted")
+                    .drop("_deleted")
+                    .withColumn("is_current", F.col("valid_to").isNull())
+                    .withColumn("record_id", F.concat_ws(":", key, "source_version"))
+                )
+                key = "record_id"
         frames[name] = (df, key)
+    links = key_map(
+        timelines["customers"],
+        timelines["merchants"],
+        values["profiles"].values(),
+        (row.asDict() for row in frames["terminals"][0].toLocalIterator()),
+    )
+    frames["entity_key_map"] = (
+        spark.createDataFrame(
+            links,
+            "mapping_id string,source_system string,entity_type string,source_key string,canonical_key string,valid_from timestamp,valid_to timestamp",
+        ),
+        "mapping_id",
+    )
     for child, parent, key in (
         ("cards", "customers", "customer_id"),
         ("terminals", "merchants", "merchant_id"),
@@ -62,24 +135,15 @@ def references(spark, db, s3, inputs):
             .join(frames[parent][0].where("is_current"), key, "left_anti")
             .take(1)
         ):
-            raise ValueError("PENDING_REFERENCE")
+            raise Rejection("PENDING_REFERENCE", {"_entity": child})
     return frames
 
 
 def merge(spark, name, df, key):
     if name not in KEYS or key not in (KEYS[name], "record_id"):
         raise ValueError("Destino no registrado")
-    table = "lake.silver." + name
-    df.createOrReplaceTempView("validated")
-    total, unique = spark.sql(f"SELECT count(*),count(distinct {key}) FROM validated").first()
-    if not total or total != unique:
-        raise ValueError("Gate de identidad fallido para " + name)
-    spark.sql(
-        f"""CREATE TABLE IF NOT EXISTS {table} ({spark.table("validated").schema.toDDL()}) USING iceberg TBLPROPERTIES ('format-version'='2')"""
-    )
-    spark.sql(f"""MERGE INTO {table} t USING validated s ON t.{key}=s.{key}
-       WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *""")
-    return spark.sql(f"SELECT snapshot_id FROM {table}.refs WHERE name='main'").first()[0]
+    _, result = materialize(spark, "lake.silver." + name, df, (key,), partition=True)
+    return result["snapshot"]
 
 
 def project(spark, plan, snapshots, keys):
@@ -158,6 +222,14 @@ def execute(plan):
                     counts = project(
                         spark, plan, snapshots, {name: key for name, (_, key) in frames.items()}
                     )
+            except Rejection as error:
+                with db.transaction():
+                    db.execute(
+                        """INSERT INTO control.silver_rejection(plan_id,rule_id,record_hash,source_ref)
+                        VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                        (plan, error.rule, error.digest, Jsonb(error.ref)),
+                    )
+                raise
             finally:
                 spark.stop()
         with db.transaction():

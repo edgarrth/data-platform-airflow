@@ -15,6 +15,7 @@ from pe.axiz.data_engineering.security.crypto.keysets import KeyProvider
 
 from ..python.ingestion.original import xlsx_integrity
 from ..python.processing import ledger
+from ..python.processing.conformance import latest, signed_money
 from ..python.processing.quality import Link, Reference
 from . import facts, sources
 from . import settlements_silver as job
@@ -87,9 +88,7 @@ def read_adjustments(s3, pubs):
                 if any(cell.data_type in ("f", "e") for cell in cells):
                     raise ValueError("Fórmula o error en ajustes")
                 item = dict(zip(header, [cell.value for cell in cells], strict=True))
-                item["amount"] = facts.amount(str(item["amount"]).lstrip("-")) * (
-                    -1 if str(item["amount"]).startswith("-") else 1
-                )
+                item["amount"] = signed_money(item)
                 date.fromisoformat(item["date"])
                 item["source_version"] = int(item["source_version"])
                 yield item
@@ -101,7 +100,7 @@ def process(spark, db, s3, inputs, plan, revision):
     pubs = inputs["publications"]
     payments = facts.read(spark, inputs, "payments").where("status='CAPTURED'")
     fees = list(read_fees(s3, pubs))
-    adjustments = facts.latest(read_adjustments(s3, pubs), "adjustment_id")
+    adjustments = latest(read_adjustments(s3, pubs), "adjustment_id")
     included = defaultdict(Decimal)
     for entry in adjustments:
         if entry["settlement_inclusion"] == "INCLUDED":
@@ -152,13 +151,25 @@ def process(spark, db, s3, inputs, plan, revision):
             (ref["batch"],),
         ).fetchone()
         path = Path(raw[0])
-        if manifest["capture_id"] != ref["batch"] or seed["sftp"].get(path.name) != raw[1].hex():
+        if manifest["capture_id"] != ref["batch"] or path.name not in seed["sftp"]:
+            raise ValueError("La captura no coincide con el oráculo de la fuente")
+        previous = ref.get("previous_quality_plan")
+        variant = ref.get("variant", "baseline")
+        if previous:
+            approved = db.execute(
+                """SELECT variant FROM control.settlement_source_revision
+                   WHERE capture_id=%s AND previous_quality_plan_id=%s""",
+                (ref["batch"], previous),
+            ).fetchone()
+            if approved != (variant,):
+                raise ValueError("Revisión de origen sin aprobación")
+        elif seed["sftp"][path.name] != raw[1].hex():
             raise ValueError("La captura no coincide con el oráculo de la fuente")
         group = int(path.stem.rsplit("-", 1)[-1])
         if group in seen or group not in oracles:
             raise ValueError("Partición de liquidaciones no admitida")
         seen.add(group)
-        _, status, rows = ledger.check(
+        evaluation, status, rows = ledger.check(
             db,
             s3,
             ref["batch"],
@@ -167,12 +178,24 @@ def process(spark, db, s3, inputs, plan, revision):
             rules,
             oracles[group],
             links[group],
-            variant="baseline",
+            variant=variant,
+            previous=previous,
             run_id=str(plan),
             code_version="0.1.0",
             max_bytes=64 * 2**20,
             dag_id="settlements_silver",
         )
+        db.execute(
+            """INSERT INTO control.silver_quality_plan(silver_plan_id,batch_id,quality_plan_id)
+            VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""",
+            (plan, ref["batch"], evaluation),
+        )
+        if not db.execute(
+            """SELECT 1 FROM control.silver_quality_plan
+            WHERE silver_plan_id=%s AND batch_id=%s AND quality_plan_id=%s""",
+            (plan, ref["batch"], evaluation),
+        ).fetchone():
+            raise ValueError("Plan de calidad sustituido")
         if status != "APPROVED":
             raise ValueError("P11 bloqueado por calidad")
         records.extend(map(asdict, rows))

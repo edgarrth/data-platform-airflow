@@ -7,7 +7,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      SOURCE_BIND: 0.0.0.0
+      SOURCE_API_BIND_HOST: 0.0.0.0
       SOURCE_FAULTS: ${SOURCE_FAULTS:-}
     ports: ["127.0.0.1:8000:8000"]
     volumes:

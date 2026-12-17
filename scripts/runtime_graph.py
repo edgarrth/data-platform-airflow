@@ -104,7 +104,7 @@ def main():
             [
                 f"## {code} [{name}](http://127.0.0.1:8080/dags/{name})",
                 "",
-                f"Origen [archivo](../../pipelines/dags/{d['path']}) · Calendario `{d['schedule']}`",
+                f"Origen [archivo](../../pipelines/dags/{d['path']}). Calendario `{d['schedule']}`.",
                 "",
                 ", ".join(f"`{tag}`" for tag in d["tags"]),
                 "",
@@ -114,10 +114,10 @@ def main():
         )
         for key, t in d["tasks"].items():
             lines.append(
-                f"| `{key}` | {t['queue']} | {t['pool']} | {'Sí' if t['is_mapped'] else '—'} | {', '.join(t['downstream_task_ids']) or '—'} |"
+                f"| `{key}` | {t['queue']} | {t['pool']} | {'Sí' if t['is_mapped'] else 'No'} | {', '.join(t['downstream_task_ids']) or 'Ninguna'} |"
             )
         lines.append("")
-    dest = ROOT / ".validation/implementacion-v2.13"
+    dest = ROOT / "artifacts/reports"
     dest.mkdir(exist_ok=True, parents=True)
     (dest / "grafo.md").write_text("\n".join(lines))
 

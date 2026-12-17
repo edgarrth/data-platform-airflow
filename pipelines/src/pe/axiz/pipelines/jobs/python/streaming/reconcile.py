@@ -10,6 +10,32 @@ from .signals import ROUTES
 CDC = {topic: name for topic, name in ROUTES.items() if topic.startswith("cdc.")}
 
 
+# Una búsqueda por partición en la PK (generación, tópico, partición, offset).
+# Dentro de una ventana, la unicidad de la PK permite validar el rango por su tamaño.
+CHECK_CONTINUITY = """
+WITH boundaries AS MATERIALIZED (
+    SELECT generation,topic,partition_id,min(kafka_offset) AS first_offset,
+           max(kafka_offset)-min(kafka_offset)+1<>count(*) AS internal_gap
+    FROM control.stream_delivery WHERE window_id=%s
+    GROUP BY generation,topic,partition_id
+)
+SELECT CASE WHEN b.internal_gap THEN 'INTERNAL_GAP'
+            WHEN prior.kafka_offset<>b.first_offset-1 THEN 'BOUNDARY_GAP'
+            ELSE 'UNVALIDATED' END
+FROM boundaries b
+LEFT JOIN LATERAL (
+    SELECT d.kafka_offset,d.window_id FROM control.stream_delivery d
+    WHERE d.generation=b.generation AND d.topic=b.topic
+      AND d.partition_id=b.partition_id AND d.kafka_offset<b.first_offset
+    ORDER BY d.kafka_offset DESC LIMIT 1
+) prior ON true
+LEFT JOIN control.cdc_validation c ON c.window_id=prior.window_id
+WHERE b.internal_gap OR prior.kafka_offset<>b.first_offset-1
+   OR (prior.window_id IS NOT NULL AND c.window_id IS NULL)
+ORDER BY b.partition_id LIMIT 1
+"""
+
+
 def digest(*fields):
     return hashlib.sha256(
         json.dumps(fields, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -78,8 +104,8 @@ def windows(db):
         LEFT JOIN control.cdc_validation c USING(window_id)
         WHERE w.dataset LIKE 'cdc.%%' AND w.closed_at IS NOT NULL AND o.claimed_at IS NOT NULL
           AND o.quarantined_at IS NULL
-          AND (c.window_id IS NULL OR c.emitted_at IS NULL OR (c.comparison='PENDING_CUT' AND w.dataset IN
-          ('cdc.pg.source.payments.customers','cdc.pg.source.payments.merchants')))
+          AND (c.window_id IS NULL OR c.emitted_at IS NULL OR (c.comparison='PENDING_CUT'
+          AND (c.snapshot_records IS NULL OR c.snapshot_records>0)))
           ORDER BY c.window_id IS NOT NULL,w.closed_at LIMIT 32""").fetchall()
     return [
         dict(window_id=str(key), generation=str(generation), dataset=topic)
@@ -92,6 +118,7 @@ def reconcile(db, s3, item, owner):
     entity = CDC[topic]
     changes = []
     snapshots = set()
+    snapshot_records = 0
     for record in records(db, s3, item):
         op, identity, business, version = envelope(record)
         changes.append(
@@ -107,8 +134,9 @@ def reconcile(db, s3, item, owner):
         )
         if op == "r":
             snapshots.add(version)
+            snapshot_records += 1
     comparison = "PENDING_CUT"
-    if snapshots and len(snapshots) == len(changes):
+    if snapshots:
         if entity in ("customers", "merchants"):
             from ..ingestion.masters import frozen_versions
 
@@ -126,32 +154,41 @@ def reconcile(db, s3, item, owner):
     with db.transaction():
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("cdc." + topic,))
         existing = db.execute(
-            "SELECT comparison,emitted_at FROM control.cdc_validation WHERE window_id=%s",
+            "SELECT comparison,emitted_at,snapshot_records FROM control.cdc_validation WHERE window_id=%s",
             (item["window_id"],),
         ).fetchone()
         if existing:
-            if existing[0] == "PENDING_CUT" and comparison == "MATCH":
+            recorded, emitted, recorded_snapshots = existing
+            if recorded_snapshots is not None and recorded_snapshots != snapshot_records:
+                raise ValueError("Cambió el conteo de snapshot de la ventana CDC")
+            if recorded == "PENDING_CUT" and (comparison == "MATCH" or recorded_snapshots is None):
                 db.execute(
-                    "UPDATE control.cdc_validation SET comparison='MATCH' WHERE window_id=%s",
-                    (item["window_id"],),
+                    """UPDATE control.cdc_validation
+                       SET comparison=%s,snapshot_records=%s,emitted_at=NULL
+                       WHERE window_id=%s""",
+                    (comparison, snapshot_records, item["window_id"]),
                 )
-            return {**item, "existing": existing[1] is not None, "comparison": comparison}
-        if db.execute(
-            """SELECT 1 FROM control.stream_delivery prior JOIN control.stream_delivery current
-            ON prior.generation=current.generation AND prior.topic=current.topic AND prior.partition_id=current.partition_id
-            AND prior.kafka_offset=current.kafka_offset-1
-            LEFT JOIN control.cdc_validation c ON prior.window_id=c.window_id
-            WHERE current.window_id=%s AND current.window_id<>prior.window_id AND c.window_id IS NULL LIMIT 1""",
-            (item["window_id"],),
-        ).fetchone():
-            raise ValueError("Hay una ventana CDC anterior sin validar")
-        # Una partición CDC dedicada no puede perder entregas en medio de su rango.
-        if db.execute(
-            """SELECT partition_id FROM control.stream_delivery WHERE window_id=%s
-            GROUP BY partition_id HAVING max(kafka_offset)-min(kafka_offset)+1<>count(*)""",
-            (item["window_id"],),
-        ).fetchone():
-            raise ValueError("Hueco de transporte dentro de la ventana")
+                return {
+                    **item,
+                    "existing": False,
+                    "comparison": comparison,
+                    "snapshot_records": snapshot_records,
+                }
+            return {
+                **item,
+                "existing": emitted is not None,
+                "comparison": recorded,
+                "snapshot_records": snapshot_records,
+            }
+        issue = db.execute(CHECK_CONTINUITY, (item["window_id"],)).fetchone()
+        if issue:
+            raise ValueError(
+                {
+                    "UNVALIDATED": "Hay una ventana CDC anterior sin validar",
+                    "INTERNAL_GAP": "Hueco de transporte dentro de la ventana",
+                    "BOUNDARY_GAP": "Hueco de transporte entre ventanas",
+                }[issue[0]]
+            )
         with db.cursor() as cur:
             cur.executemany(
                 """INSERT INTO control.cdc_change(topic,identity_sha256,generation,partition_id,kafka_offset,operation,business_key_sha256)
@@ -160,8 +197,15 @@ def reconcile(db, s3, item, owner):
             )
             count = cur.rowcount
         db.execute(
-            """INSERT INTO control.cdc_validation(window_id,run_id,accepted,duplicates,comparison)
-            VALUES (%s,%s,%s,%s,%s)""",
-            (item["window_id"], owner, count, len(changes) - count, comparison),
+            """INSERT INTO control.cdc_validation
+            (window_id,run_id,accepted,duplicates,comparison,snapshot_records)
+            VALUES (%s,%s,%s,%s,%s,%s)""",
+            (item["window_id"], owner, count, len(changes) - count, comparison, snapshot_records),
         )
-        return {**item, "existing": False, "accepted": count, "comparison": comparison}
+        return {
+            **item,
+            "existing": False,
+            "accepted": count,
+            "comparison": comparison,
+            "snapshot_records": snapshot_records,
+        }

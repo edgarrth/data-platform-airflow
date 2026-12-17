@@ -6,34 +6,18 @@ from pathlib import Path
 
 import requests
 
-from ..processing.financial import latest
+from . import additional_sources, bronze_assets, source_assets, stream_assets
+from .bindings import publish
+from .lineage import EDGES, reconcile
+from .vocabulary import verify_vocabulary
 
 BASE = "edep_lake.edep."
 POLARIS = "http://polaris:8181/api/catalog"
-PARENTS = {
-    "dim_date": ["silver.payments"],
-    "dim_currency": ["silver.fx_rates"],
-    "dim_customer": ["silver.customers"],
-    "dim_merchant": ["silver.merchants"],
-    "fct_authorizations": ["silver.authorizations"],
-    "fct_payments": ["silver.payments", "gold.dim_merchant"],
-    "fct_settlements": ["silver.settlements"],
-    "fct_disputes": ["silver.disputes", "silver.payments"],
-    "mart_daily_payment_metrics": ["gold.fct_payments", "gold.fct_authorizations"],
-    "mart_merchant_metrics": ["gold.fct_payments", "gold.fct_disputes", "gold.fct_settlements"],
-    "mart_reconciliation": ["gold.fct_settlements"],
-    "mart_risk_disputes": ["gold.mart_merchant_metrics", "gold.fct_disputes"],
-}
-EDGES = [(src, "gold." + dst) for dst, parents in PARENTS.items() for src in parents] + [
-    ("silver.authorizations", "silver.payments"),
-    ("silver.payments", "silver.settlements"),
-    ("silver.payments", "silver.disputes"),
-    ("silver.cards", "silver.authorizations"),
-    ("silver.merchants", "silver.authorizations"),
-]
 
 
 def cuts(db):
+    from ..processing.financial import latest
+
     results = {
         "silver." + name: snap
         for item in latest(db).values()
@@ -88,48 +72,26 @@ def column(field):
     out = dict(name=field["name"], dataType=kind, dataTypeDisplay=raw)
     if tag == "decimal":
         out["precision"], out["scale"] = map(int, re.findall(r"\d+", raw))
-    if "beneficiary_account" in field["name"] or field["name"] in ("card_id", "customer_id"):
-        out["tags"] = [
-            dict(
-                tagFQN="EdepProteccion.Restringido",
-                source="Classification",
-                labelType="Manual",
-                state="Confirmed",
-            )
-        ]
     return out
 
 
 def sync(db, client):
+    verify_vocabulary(client)
     active = cuts(db)
-    owner = client.entity("users", "edep_publisher")
     tables = {}
     for name, fields in metadata(active):
         layer, table = name.split(".")
         columns = list(map(column, fields))
-        result = client.put(
-            "tables",
+        item = publish(
+            client,
             name=table,
             tableType="Iceberg",
             databaseSchema=BASE + layer,
             columns=columns,
-            domains=["PagosEDEP"],
-            dataProducts=["EdepPagos"],
-            owners=[dict(id=owner["id"], type="user")],
-            tags=[
-                dict(
-                    tagFQN="EdepProteccion.Sintetico",
-                    source="Classification",
-                    labelType="Manual",
-                    state="Confirmed",
-                )
-            ],
             description=f"Tabla {layer} de pagos sintéticos. Snapshot Iceberg {active[name]}.",
         )
-        item = client.entity("tables", BASE + name, fields="owners,domains,tags,dataProducts")
         if (
-            item["id"] != result["id"]
-            or not item.get("owners")
+            not item.get("owners")
             or not item.get("domains")
             or not item.get("dataProducts")
             or not item.get("tags")
@@ -137,7 +99,27 @@ def sync(db, client):
         ):
             raise ValueError("Ficha incompleta en " + name)
         tables[name] = item["fullyQualifiedName"]
-    return tables
+    batch_assets = bronze_assets.sync(db, client)
+    streams = stream_assets.inventory(db, client, write=True)
+    origins = additional_sources.inventory(db, client, batch_assets, write=True)
+    return (
+        tables,
+        batch_assets,
+        streams,
+        source_assets.inventory(db, client, batch_assets) + sum(map(len, origins.values())),
+    )
+
+
+def link_physical(db, client, tables, *, write):
+    batch = bronze_assets.sync(db, client, write=False)
+    streams = stream_assets.link(db, client, write=write)
+    origins = source_assets.link(db, client, batch, streams, tables, write=write)
+    other, extra = additional_sources.link(db, client, batch, streams, tables, write=write)
+    auth = streams.get(source_assets.TOPIC)
+    if auth:
+        extra["silver.authorizations"] = [auth[1]]
+    raw = bronze_assets.link(db, client, tables, write=write, sources=batch, extra=extra)
+    return raw + len(streams) + origins + other
 
 
 def link(db, client):
@@ -146,23 +128,6 @@ def link(db, client):
     for src, dst in EDGES:
         if dst not in sources or src not in sources:
             continue
-        parent = sources[src]
-        child = sources[dst]
-        fields = {c["name"]: c["fullyQualifiedName"] for c in parent["columns"]}
-        columns = [
-            dict(fromColumns=[fields[c["name"]]], toColumn=c["fullyQualifiedName"])
-            for c in child["columns"]
-            if c["name"] in fields
-        ]
-        edge = dict(
-            fromEntity=dict(type="table", id=parent["id"]),
-            toEntity=dict(type="table", id=child["id"]),
-        )
-        if columns:
-            edge["lineageDetails"] = dict(columnsLineage=columns)
-        client.put("lineage", edge=edge)
-        graph = client.get("lineage/table/" + child["id"], upstreamDepth=1, downstreamDepth=0)
-        if not any(e["fromEntity"] == parent["id"] for e in graph["upstreamEdges"]):
-            raise ValueError("Arista ausente " + src + " → " + dst)
+        reconcile(client, sources[src], sources[dst], write=True)
         count += 1
-    return count
+    return count + link_physical(db, client, sources, write=True)

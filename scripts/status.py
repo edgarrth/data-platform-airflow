@@ -51,11 +51,33 @@ def inspect():
     }
 
 
+def inspect_host():
+    from scripts.host_network import addresses, inspect_services
+    from scripts.host_process import identity
+    from scripts.host_runtime import ALWAYS, STATE
+
+    nodes = addresses(inspect_services())
+    report = json.loads((STATE / "running.json").read_text())
+    if set(report["pids"]) != ALWAYS:
+        raise RuntimeError("Aplicaciones locales incompletas")
+    for key, data in report["pids"].items():
+        if not data["start"] or identity(data["pid"]) != data["start"]:
+            raise RuntimeError("Aplicación detenida " + key)
+    ready = ROOT / "artifacts/reports/startup/ready.json"
+    if ready.stat().st_mtime < (STATE / "supervisor.pid").stat().st_mtime:
+        raise RuntimeError("El informe ready pertenece a una ejecución anterior")
+    data = json.loads(ready.read_text())
+    if data["status"] != "PASS":
+        raise RuntimeError("Inicialización host incompleta")
+    return {**data, "initializers": sorted(INIT), "running": sorted(nodes.keys() | ALWAYS)}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--routes", action="store_true")
+    parser.add_argument("--mode", choices=("host", "compose"), default="compose")
     args = parser.parse_args()
-    data = inspect()
+    data = inspect_host() if args.mode == "host" else inspect()
     if args.routes:
         for name, port in data["routes"].items():
             print(f"{name:20} http://127.0.0.1:{port}")

@@ -45,7 +45,7 @@ TAGS = {
     "M05": ["M05", "mesh_ml", "domain:risk", "engine:python", "mode:batch", "trigger:asset", "layer:gold"],
     "M06": ["M06", "mesh_ml", "domain:risk", "engine:python", "engine:postgresql", "mode:control", "trigger:manual", "layer:gold"],
     "M07": ["M07", "mesh_ml", "domain:risk", "engine:python", "engine:spark", "engine:postgresql", "mode:batch", "mode:incremental-batch", "trigger:asset-or-cron", "layer:silver", "layer:gold"],
-    "M08": ["M08", "mesh_ml", "domain:risk", "engine:python", "engine:postgresql", "mode:batch", "trigger:cron", "trigger:manual", "trigger:backfill", "layer:gold"],
+    "M08": ["M08", "mesh_ml", "domain:risk", "engine:python", "engine:spark", "engine:postgresql", "mode:batch", "trigger:cron", "trigger:manual", "trigger:backfill", "layer:gold"],
     "M09": ["M09", "mesh_ml", "domain:risk", "engine:python", "engine:postgresql", "mode:batch", "trigger:cron", "trigger:manual", "layer:gold"],
     "M10": ["M10", "mesh_ml", "domain:risk", "engine:python", "engine:openmetadata", "mode:control", "trigger:asset-or-cron", "layer:cross-layer"],
     "F01": ["F01", "mesh_streaming", "domain:risk", "engine:python", "engine:flink", "mode:control", "mode:streaming", "mode:realtime", "trigger:manual", "layer:cross-layer"],
