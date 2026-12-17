@@ -1,6 +1,6 @@
 # Plataforma de datos con Apache Airflow
 
-Laboratorio de datos financieros sintéticos con ingesta por lotes, microbatch y streaming continuo. Airflow orquesta la ingesta, las transformaciones, el gobierno de datos y el ciclo de modelos de riesgo. Los consumidores consultan publicaciones financieras versionadas mediante PostgreSQL y una capa semántica.
+Plataforma de datos financieros sintéticos con ingesta por lotes, microbatch y streaming continuo. Airflow orquesta el procesamiento, el gobierno de datos y el ciclo de modelos de riesgo. PostgreSQL sirve las publicaciones financieras mediante vistas semánticas versionadas.
 
 | Modalidad | Motor | Flujo |
 |---|---|---|
@@ -68,7 +68,7 @@ Arrancar esta modalidad con un proyecto aislado y los puertos del laboratorio li
 
 ## Datos y nombres
 
-Los nuevos activos usan nombres de negocio en minúsculas. Las tablas, los DAG y las tareas usan `snake_case`. Los prefijos de Gold identifican dimensiones, hechos y agregados. Los esquemas de consumo y de control identifican la responsabilidad del objeto.
+Las tablas, los DAG y las tareas usan `snake_case`. En Gold, `dim_` identifica dimensiones, `fct_` hechos y `mart_` productos analíticos.
 
 | Capa | Ubicación y ejemplos |
 |---|---|
@@ -80,9 +80,9 @@ Los nuevos activos usan nombres de negocio en minúsculas. Las tablas, los DAG y
 | Gold ML | `lake.gold_ml.risk_features`, `lake.gold_ml.risk_labels`, `lake.gold_ml.predictions` |
 | Consumo y operación | `semantic.payment_activity`, `control.stream_window`, `ml_control.activation`, `ops_reporting.batch_scores` |
 
-Los [contratos de Bronze](pipelines/src/pe/axiz/pipelines/jobs/python/bronze_paths.py) conservan la URI de los originales comprometidos para que se puedan releer. Silver conserva las vigencias de clientes y comercios con intervalos `valid_from <= t < valid_to`. Las escrituras incrementales de Iceberg comparan por grano y contenido con la reconstrucción del corte completo. Si un corte se repite sin cambios, se conserva el snapshot.
+Los [contratos de Bronze](pipelines/src/pe/axiz/pipelines/jobs/python/bronze_paths.py) identifican los originales que puede releer cada proceso. Silver registra la vigencia de clientes y comercios con intervalos `valid_from <= t < valid_to`. Iceberg conserva el snapshot si un corte se reprocesa con el mismo contenido.
 
-Spark solicita por defecto un microlote cada dos segundos y limita la lectura a 5.000 posiciones Kafka por disparo. P31 despacha ventanas Bronze cerradas. Su registro permite reentregar los avisos y deduplicarlos por ID de ventana. Flink calcula las ventanas con `occurred_at`. Los tópicos de riesgo usan `LogAppendTime` para que la retención se mida desde la escritura en Kafka.
+Spark programa un microlote cada dos segundos y lee hasta 5.000 posiciones Kafka por disparo. Las ventanas de transporte cierran por defecto a los 30 minutos o al acumular 50.000 registros. P31 despacha el aviso y deduplica por ID de ventana. Flink usa `occurred_at` para sus ventanas de negocio. Kafka calcula la retención de los tópicos de riesgo desde la escritura mediante `LogAppendTime`.
 
 ## Procesamiento y consumo
 
@@ -102,7 +102,7 @@ corte histórico la conserva.
 | `make test-bronze` | Relectura de manifiestos, archivos y entregas comprometidas con verificación de huellas |
 | `make test-streaming` | Inventario de tópicos y comprobaciones de ventanas Kafka |
 
-Usar datos nuevos si se quiere comprobar un disparo automático por llegada. Para probar Gold, completar primero la ingesta y la conciliación de CDC. P15 concilia por fecha y moneda y P16 construye Gold. P26 valida la evidencia de catálogo antes de activar la versión. P17 entrega liquidaciones a los receptores registrados. P28 y P29 compilan y publican la versión semántica.
+Los archivos nuevos y los avisos de Kafka activan sus DAG de ingesta. P15 concilia pagos y liquidaciones por fecha y moneda. P16 construye Gold y P26 activa el corte tras validar la evidencia de catálogo. P17 entrega las liquidaciones a los receptores registrados.
 
 Para una consulta semántica, elegir una versión con `describe`. La fecha final del intervalo se excluye. La consulta usa métricas y dimensiones declaradas en el contrato y la cuenta `semantic_reader`.
 
@@ -115,7 +115,7 @@ Para una consulta semántica, elegir una versión con `describe`. La fecha final
 .venv/bin/python -m scripts.semantic verify
 ```
 
-`make semantic-author ARGS="--help"` muestra las operaciones de exportación, validación, comparación e importación de modelos semánticos. Los ensayos de formatos y replay se ejecutan con cortes congelados y espacios de trabajo propios. `make prepare-rtm` y `make test-stream-benchmark` preparan y ejecutan la comparación aislada de procesadores con un broker temporal.
+`make semantic-author ARGS="--help"` enumera las operaciones sobre contratos semánticos. `make prepare-rtm` y `make test-stream-benchmark` preparan y ejecutan la comparación de Spark y Flink con un broker aislado. `.venv-platform/bin/python -m scripts.benchmark_review <experiment_id>` envía el informe de un experimento a P13 para verificar sus resultados.
 
 ## Gobierno, acceso y monitoreo
 
@@ -128,19 +128,19 @@ verifica contra las capturas, manifiestos y snapshots comprometidos.
 `make demo-governance` ejecuta el recorrido de gobierno. `make test-governance` comprueba el grafo de DAG y el catálogo. `make test-metadata-access` comprueba accesos. El [registro de procesamiento](pipelines/config/processing_registry.yaml) describe dominios, mallas, disparadores y motores de cada DAG.
 
 <!-- governance:start -->
-| Área DAMA-DMBOK | Control aplicado | Comprobación en Airflow | Activo de ejemplo |
+| Área DAMA-DMBOK | Control | Tarea y prueba | Activo de ejemplo |
 |---|---|---|---|
-| Data Governance | G04 valida responsables, términos y contratos de pagos antes de la publicación de Gold. Consultar el propietario y los términos del activo en OpenMetadata | G04 `sync_contracts` (AT-148/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.gold.fct_payments), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.gold.fct_payments) |
-| Data Architecture | G01 inventaría los servicios y capas. G02 publica el recorrido de una fuente a una tabla Iceberg en la vista Lineage | G02 `upsert_edges` (AT-144/145) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.gold.mart_daily_payment_metrics), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.gold.mart_daily_payment_metrics) |
-| Data Modeling & Design | G01 sincroniza el esquema de `lake.silver.authorizations`. G04 comprueba la vinculación con el contrato y los términos | G01 `ingest_inventory` (AT-144/145/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.authorizations), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.authorizations) |
-| Data Storage & Operations | G01 registra ubicación y snapshot. Los manifiestos Bronze permiten verificar los archivos de RustFS con `make test-bronze` | G01 `ingest_inventory` (AT-143/144) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.gold.fct_settlements), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.gold.fct_settlements) |
-| Data Security | G04 verifica la clasificación de activos. `make test-metadata-access` comprueba los accesos al catálogo y los controles del laboratorio | G04 `sync_contracts` (AT-148/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.cards), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.cards) |
-| Data Integration & Interoperability | G02 publica dependencias de activo y columna. `make smoke-lakehouse` comprueba lectura Iceberg desde distintos motores | G02 `upsert_edges` (AT-144/145/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.payments), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.payments) |
-| Document & Content Management | G01 registra como activos los archivos de liquidaciones SFTP y sus manifiestos Bronze. `make test-sftp` comprueba la ingesta | G01 `ingest_inventory` (AT-144/145) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.settlements), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.settlements) |
-| Reference & Master Data | P09 consolida vigencias y claves de referencia. G01 y G04 registran el esquema y los términos de los maestros | G01 `ingest_inventory` (AT-145/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.merchants), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.merchants) |
-| Data Warehousing & BI | P16 construye `lake.gold.fct_payments`. P29 publica sus vistas de consumo. G02 registra los vínculos de linaje | G02 `upsert_edges` (AT-144/145/149) | [UI](http://127.0.0.1:8585/table/edep_pg.warehouse.semantic.payment_activity), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_pg.warehouse.semantic.payment_activity) |
-| Metadata Management | G01 y G02 sincronizan activos, esquemas y dependencias. Consultar Explore y Lineage en OpenMetadata | G01 `ingest_inventory` (AT-144/145) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.gold.dim_currency), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.gold.dim_currency) |
-| Data Quality Management | G03 publica casos y resultados de las comprobaciones sobre el corte. G04 verifica la evidencia que P26 usa para publicar | G03 `publish_results` (AT-146/147/150) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.settlements), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.settlements) |
+| Data Governance | Responsables, términos y contratos de pagos | G04 `sync_contracts` (AT-148/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.gold.fct_payments), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.gold.fct_payments) |
+| Data Architecture | Linaje desde la fuente hasta Iceberg | G02 `upsert_edges` (AT-144/145) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.gold.mart_daily_payment_metrics), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.gold.mart_daily_payment_metrics) |
+| Data Modeling & Design | Esquema y contrato de autorizaciones | G01 `ingest_inventory` (AT-144/145/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.authorizations), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.authorizations) |
+| Data Storage & Operations | Ubicación y snapshot de liquidaciones | G01 `ingest_inventory` (AT-143/144) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.gold.fct_settlements), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.gold.fct_settlements) |
+| Data Security | Clasificación de datos de tarjetas | G04 `sync_contracts` (AT-148/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.cards), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.cards) |
+| Data Integration & Interoperability | Linaje por activo y columna de pagos | G02 `upsert_edges` (AT-144/145/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.payments), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.payments) |
+| Document & Content Management | Inventario de archivos SFTP y manifiestos Bronze | G01 `ingest_inventory` (AT-144/145) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.settlements), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.settlements) |
+| Reference & Master Data | Esquema y términos de los maestros de comercios | G01 `ingest_inventory` (AT-145/149) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.merchants), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.merchants) |
+| Data Warehousing & BI | Linaje de Gold a las vistas de consumo | G02 `upsert_edges` (AT-144/145/149) | [UI](http://127.0.0.1:8585/table/edep_pg.warehouse.semantic.payment_activity), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_pg.warehouse.semantic.payment_activity) |
+| Metadata Management | Inventario de esquemas y activos | G01 `ingest_inventory` (AT-144/145) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.gold.dim_currency), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.gold.dim_currency) |
+| Data Quality Management | Resultados de calidad por corte de liquidaciones | G03 `publish_results` (AT-146/147/150) | [UI](http://127.0.0.1:8585/table/edep_lake.edep.silver.settlements), [API](http://127.0.0.1:8585/api/v1/tables/name/edep_lake.edep.silver.settlements) |
 <!-- governance:end -->
 
 Prometheus recoge métricas de los servicios, OpenTelemetry recibe telemetría y Grafana combina estas métricas con vistas SQL de operación bajo el rol `grafana_reader`. O01 revisa las ejecuciones y detecta demoras desde la entrada en cola. Para P15 contrasta los cortes Silver con el historial real de Airflow para alertar por insumos vencidos o una ejecución ausente. El umbral se configura en `edep_alert_policies`. `make mesh-status` consulta el estado y `make alert-status ALERT_ID=<uuid>` consulta el acuse. `make test-observability` comprueba las sondas y `make test-alerts` verifica la entrega de alertas.
@@ -208,23 +208,7 @@ make verify-candidate
 
 `make sbom` genera un inventario CycloneDX a partir de los locks del candidato. El ZIP final incorpora ese inventario. GitHub Actions ejecuta los controles de fuentes y analiza las credenciales accidentales con Gitleaks en los pull requests. La integración y el paquete final se ejecutan bajo demanda desde la rama principal en el runner `edep-lab`.
 
-`make validate-all SCALE=small` ejecuta el controlador de aceptación en proyectos aislados. Requiere los puertos libres y el entorno host preparado. `make acceptance-status` genera JSON y JUnit con los resultados de cada modalidad. `mesh-scenario-coverage.json` registra la evidencia parcial, completa o ausente de los 13 escenarios de malla. `sustained-trial.json` contiene la hora medida con los calendarios de referencia, la ocupación de pools, las demoras de inicio, los intervalos SFTP y las colas. `make release` sólo publica localmente si los 562 resultados de la misma suite pasan y su evidencia conserva la huella del candidato.
-
-La [matriz](pipelines/config/acceptance_matrix.yaml) contiene 209 pruebas de aceptación y 72 pruebas de fallo por modalidad. Esta tabla agrupa los criterios por primera comprobación.
-
-<!-- acceptance:start -->
-| Primera comprobación | AT | FT |
-|---|---:|---:|
-| G0 | 37 | 8 |
-| G1 | 16 | 7 |
-| G2 | 16 | 8 |
-| G3 | 26 | 15 |
-| G4 | 23 | 8 |
-| G4b | 17 | 5 |
-| G4c | 27 | 12 |
-| G5 | 28 | 9 |
-| G6 | 19 | 0 |
-<!-- acceptance:end -->
+`make validate-all SCALE=small` ejecuta la [matriz de aceptación](pipelines/config/acceptance_matrix.yaml) en proyectos aislados de Compose y host. Requiere que los puertos estén libres y que el entorno host esté preparado. Los resultados JSON y JUnit quedan en `artifacts/evidence/G6/`. `make release` comprueba que los 562 resultados correspondan al mismo candidato y que sus evidencias conserven la huella antes de crear el ZIP de distribución.
 
 ## Catálogo de DAG
 

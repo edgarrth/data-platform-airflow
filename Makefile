@@ -245,7 +245,7 @@ test-ml-monitoring:
 	PYTHONPATH=artifacts/ml-deps:pipelines/src:simulators/src EDEP_ML=$(CURDIR)/ml OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 $(WORKER_PYTHON) -m pytest -qs tests/integration/ml/monitoring.py --junitxml=artifacts/reports/ml-monitoring.xml
 
 report-airflow:
-	$(PLATFORM_PYTHON) -m scripts.implementation_report
+	$(PLATFORM_PYTHON) -m scripts.airflow_inventory
 
 .PHONY: test-retention
 test-retention:

@@ -1,4 +1,4 @@
-"""Informe reproducible de la API pública de Airflow, sin credenciales ni XCom."""
+"""Inventario y estado de los DAG registrados en Airflow."""
 
 import json
 from datetime import UTC, datetime
@@ -106,16 +106,14 @@ def main():
     folder = ROOT / "artifacts/reports"
     folder.mkdir(parents=True, exist_ok=True)
     lines = [
-        "# Ejecuciones de Airflow y alcance de la prueba",
+        "# Inventario de Airflow",
         "",
         f"Consulta de la API pública con el rol Viewer el {datetime.now(UTC):%Y-%m-%d %H:%M UTC}.",
-        f"El catálogo contiene {present} de los {len(expected)} DAG previstos. La última ejecución iniciada terminó en éxito en {successes} DAG.",
+        f"DAG registrados: {present} de {len(expected)}. Última ejecución exitosa: {successes}.",
         "",
-        f"Se comprobaron las etiquetas de modo, motor, capa, dominio, malla y disparador en {tagged} DAG. Hay {len(extras)} DAG ajenos al registro.",
+        f"DAG con etiquetas completas: {tagged}. DAG ajenos al registro: {len(extras)}.",
         "",
-        "El estado corresponde al DagRun. Una rama omitida, una simulación o una ejecución anterior al último cambio pueden aparecer en un DagRun exitoso. Las pruebas AT y FT requieren evidencia adicional.",
-        "",
-        f"El [informe local](../../{result.relative_to(ROOT)}) conserva los identificadores y los recuentos de tareas. El repositorio excluye los artefactos de ejecución.",
+        f"[Estado de cada tarea y ejecución](../../{result.relative_to(ROOT)})",
         "",
         "| Código | DAG | Último estado | Origen | Tareas exitosas | Omitidas | Total |",
         "|---|---|---|---|---:|---:|---:|",

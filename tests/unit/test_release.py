@@ -16,13 +16,9 @@ def test_candidate_archive_uses_public_sources(tmp_path, monkeypatch):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)
-    for name in (
-        ".validation/definitions/diseno-tecnicov2.13.md",
-        ".validation/implementacion-v2.13/estado.md",
-    ):
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("Documento de trabajo local")
+    notes = tmp_path / ".validation/notes.md"
+    notes.parent.mkdir()
+    notes.write_text("Notas locales")
     monkeypatch.setattr(candidate, "ROOT", tmp_path)
     matrix = tmp_path / "pipelines/config/acceptance_matrix.yaml"
     monkeypatch.setattr(candidate, "MATRIX", matrix)

@@ -33,7 +33,7 @@ def summary(root: Path = ROOT):
     lines = [
         "# Evidencia local de G0",
         "",
-        "Este índice reúne los últimos informes disponibles. Pueden proceder de ejecuciones y revisiones distintas. Los recuentos incluyen variantes del mismo ensayo. La aceptación integral de los 281 criterios permanece abierta.",
+        "Últimos informes por ensayo. Cada enlace identifica su ejecución y fecha.",
         "",
         "## Última ejecución de cada ensayo",
         "",
@@ -45,7 +45,7 @@ def summary(root: Path = ROOT):
             f"| [{name}](../{ref}) | {detail.get('status', 'INVENTARIO' if name == 'inventory' else 'SIN ESTADO')} | {detail['observed_at']} |"
         )
         for issue in detail.get("blockers", []):
-            lines.append(f"| ↳ {issue} | | |")
+            lines.append(f"| {issue} | Bloqueo | |")
     lines.extend(
         [
             "",

@@ -1,4 +1,4 @@
-"""Paquete fuente reproducible. No concede aprobación de release."""
+"""Construye el ZIP candidato y su manifiesto de archivos."""
 
 import hashlib
 import json

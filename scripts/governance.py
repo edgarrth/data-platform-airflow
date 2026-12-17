@@ -86,7 +86,7 @@ def main():
     report = [
         "# Lectura del catálogo de gobierno",
         "",
-        "El control verificó las once áreas del README, la existencia de sus tareas en el grafo y la lectura de cada tabla y de su contrato. Las áreas pueden compartir un activo. Este resultado cubre las referencias documentales y la API. La autorización humana y la certificación formal de cada contrato requieren comprobaciones independientes.",
+        "Tablas y contratos consultados en OpenMetadata, con sus tareas de Airflow.",
         "",
         f"[Registro local](../../{result.relative_to(ROOT)})",
         "",

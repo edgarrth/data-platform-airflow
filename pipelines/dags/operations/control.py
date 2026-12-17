@@ -79,13 +79,14 @@ def historical():
 
     @task(execution_timeout=timedelta(minutes=20))
     def execute_and_verify(request):
+        if "result" in request:
+            return request["result"]
+
         from pe.axiz.pipelines.jobs.python.operations.maintenance import replay
         from pe.axiz.pipelines.jobs.spark.runtime import control
 
         with control() as db:
-            if "legacy" in request:
-                return replay(db, get_current_context()["run_id"], request["legacy"])
-            return request["result"]
+            return replay(db, get_current_context()["run_id"], request["legacy"])
 
     @task
     def confirm_historical_release(request):

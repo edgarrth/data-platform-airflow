@@ -385,7 +385,7 @@ def run(
                 (platform, "runtime_mode", ["--mode", mode]),
                 (platform, "provisioning", []),
                 (platform, "runtime_graph", []),
-                (platform, "implementation_report", []),
+                (platform, "airflow_inventory", []),
                 (sys.executable, "preflight", ["--mode", mode]),
             ):
                 print(invoke([python, "-m", "scripts." + script, *args], 240).strip(), flush=True)

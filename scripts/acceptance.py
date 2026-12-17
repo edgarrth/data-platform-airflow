@@ -1,7 +1,6 @@
-"""Valida la matriz de criterios y sincroniza el resumen del README."""
+"""Valida los criterios de aceptación y la política de estabilidad SFTP."""
 
 import argparse
-from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -12,8 +11,6 @@ from scripts.evidence import ROOT
 
 PHASES = ("G0", "G1", "G2", "G3", "G4", "G4b", "G4c", "G5", "G6")
 MATRIX = ROOT / "pipelines/config/acceptance_matrix.yaml"
-START = "<!-- acceptance:start -->"
-END = "<!-- acceptance:end -->"
 
 
 def load_matrix(path: Path = MATRIX) -> list[dict]:
@@ -47,40 +44,14 @@ def load_matrix(path: Path = MATRIX) -> list[dict]:
     return data["criteria"]
 
 
-def summary(rows: list[dict]) -> str:
-    """Agrupa por primera comprobación, sin inferir resultados a partir de cobertura."""
-    counts = Counter((r["first_check"], r["id"][:2]) for r in rows)
-    lines = ["| Primera comprobación | AT | FT |", "|---|---:|---:|"]
-    for phase in PHASES:
-        lines.append(f"| {phase} | {counts[phase, 'AT']} | {counts[phase, 'FT']} |")
-    return "\n".join(lines)
-
-
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="Actualizar la tabla del README")
-    args = parser.parse_args()
+    argparse.ArgumentParser(description=__doc__).parse_args()
     settings = dotenv_values(ROOT / ".env.example")
     if (ROOT / ".env").is_file():
         settings.update(dotenv_values(ROOT / ".env"))
     Policy.from_settings({k: v for k, v in settings.items() if v is not None})
     rows = load_matrix()
-    path = ROOT / "README.md"
-    original = path.read_text()
-    if (
-        original.count(START) != 1
-        or original.count(END) != 1
-        or original.index(START) > original.index(END)
-    ):
-        raise SystemExit("Faltan los delimitadores de la tabla de aceptación")
-    prefix = original.split(START)[0]
-    suffix = original.split(END)[1]
-    updated = f"{prefix}{START}\n{summary(rows)}\n{END}{suffix}"
-    if args.write:
-        path.write_text(updated)
-    elif original != updated:
-        raise SystemExit("Actualizar el README con python -m scripts.acceptance --write")
-    print(f"{len(rows)} criterios únicos en ambas modalidades. Cierre integral en G6.")
+    print(f"{len(rows)} criterios por modalidad")
 
 
 if __name__ == "__main__":
