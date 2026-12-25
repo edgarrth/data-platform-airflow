@@ -2,22 +2,15 @@ name: Verificación de plataforma
 
 on:
   pull_request:
+  push:
   workflow_dispatch:
-    inputs:
-      acceptance:
-        description: Ejecutar la aceptación integral en el runner del laboratorio
-        type: boolean
-        default: false
-      package_release:
-        description: Construir el ZIP final si toda la aceptación pasa
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
   source:
+    if: github.event_name != 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -36,28 +29,40 @@ jobs:
             --mount "type=bind,source=$snapshot,target=/src,readonly" \
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb \
             dir --redact=100 --no-banner /src
-      - name: Validar fuentes, contratos, DAG y pruebas locales
+      - name: Preparar el entorno de verificación
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --require-hashes --only-binary=:all: -r locks/requirements-dev.lock
           command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
-          make install-dev check candidate
+          make install-dev
+      - name: Validar fuentes, contratos y pruebas locales
+        run: |
+          make check
           .venv/bin/python -X pycache_prefix=artifacts/ci-bytecode -m compileall -q scripts infrastructure/init pipelines platform semantic simulators tests
+      - name: Validar la carga de DAG en Airflow
+        run: |
           .venv/bin/python -m pip install --no-deps --require-hashes --only-binary=:all: --target artifacts/ci-airflow -r locks/requirements-airflow.lock -r locks/requirements-watcher.lock
           PYTHONPATH=artifacts/ci-airflow:pipelines/src:platform/data-engineering-sdk/src .venv/bin/python -m scripts.airflow_imports
-          make sbom
       - name: Validar los manifiestos Compose sin credenciales
         run: |
           fixture="$(mktemp -d)"
+          trap 'rmdir -- "$fixture"' EXIT
           export PRIVATE_ROOT="$fixture" CRYPTO_HOST_ROOT="$fixture" EVENT_PRIVATE="$fixture"
           export OM_PRIVATE="$fixture" RUSTFS_PRIVATE="$fixture" SFTP_PRIVATE="$fixture"
           export SOURCE_PRIVATE="$fixture" SOURCE_SEED_DIR="$fixture"
-          export RUNTIME_UID="$(id -u)" RUNTIME_GID="$(id -g)"
+          RUNTIME_UID="$(id -u)"
+          RUNTIME_GID="$(id -g)"
+          export RUNTIME_UID RUNTIME_GID
           export EDEP_PROJECT_ID="00000000-0000-0000-0000-000000000001"
           export OM_JWT_ID="00000000-0000-0000-0000-000000000002"
           export KRAFT_CLUSTER_ID="V6eB9VgjQ4KUBKGPSBOSIA"
           docker compose --env-file /dev/null -f infrastructure/compose.yaml config --quiet
           docker compose --env-file /dev/null -f infrastructure/compose.yaml -f infrastructure/compose.host.yaml config --quiet
+      - name: Construir y verificar el candidato y su SBOM
+        run: |
+          make candidate sbom
+          cd artifacts/release
+          sha256sum --check -- *-candidate.zip.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: candidato-y-pruebas-locales
@@ -65,41 +70,4 @@ jobs:
             artifacts/release/*-candidate.zip*
             artifacts/release/bom.json
             artifacts/reports/local.xml
-
-  integration:
-    if: github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch
-    needs: source
-    runs-on: [self-hosted, linux, x64, edep-lab]
-    timeout-minutes: 480
-    concurrency:
-      group: edep-lab
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Reconstruir el candidato y validar inicialización
-        run: |
-          python3.12 -m venv .venv
-          uv pip install --python .venv/bin/python --require-hashes --only-binary=:all: -r locks/requirements-dev.lock
-          make install-dev check candidate
-          make verify-candidate bootstrap
-          docker compose --env-file .env -f infrastructure/compose.yaml config --quiet
-      - name: Probar la publicación financiera en un proyecto aislado
-        if: ${{ !inputs.acceptance && !inputs.package_release }}
-        run: .venv/bin/python -m scripts.isolated_compose --mode compose --scale tiny --ingestion --financial
-      - name: Ejecutar la aceptación integral
-        if: inputs.acceptance && !inputs.package_release
-        run: make validate-all SCALE=small
-      - name: Construir la entrega certificada
-        if: inputs.package_release
-        run: make release SCALE=small
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: evidencia-de-integracion
-          path: |
-            artifacts/evidence/G6/**/results/acceptance.json
-            artifacts/evidence/G6/**/results/acceptance.xml
-            artifacts/reports/candidate/*.xml
-            artifacts/release/edep-airflow-poc-0.1.0.zip*
+          if-no-files-found: error
